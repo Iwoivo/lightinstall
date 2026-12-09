@@ -1,0 +1,21 @@
+# Zigbee2MQTT config template. install.sh copies it to /opt/zigbee2mqtt/data/configuration.yaml
+# (only the first time, so the network key and paired bulbs are never lost).
+homeassistant:
+  enabled: false
+mqtt:
+  base_topic: zigbee2mqtt
+  server: mqtt://localhost
+serial:
+  port: __SERIAL_PORT__
+  adapter: ember        # Sonoff ZBDongle Plus-E
+  rtscts: false
+frontend:
+  enabled: true
+  port: 8080            # pairing / renaming page: http://<pi>:8080
+advanced:
+  network_key: GENERATE
+  pan_id: GENERATE
+  ext_pan_id: GENERATE
+  channel: 25           # away from most Wi-Fi channels
+  log_level: warning
+  last_seen: ISO_8601

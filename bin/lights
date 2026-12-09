@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Live control of the installation.
+
+  lights status
+  lights patterns
+  lights play circle step=0.2 direction=-1 [--loop]
+  lights set 3 off            lights set all on bri=120 color=#ff8800
+  lights set 1,2,5 toggle     lights set all on transition=2
+  lights stop                 (all off, show paused)
+  lights resume               (back to the main show)
+  lights reload               (reload patterns.py after editing)
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+URL = os.environ.get("LIGHTS_URL", "http://localhost:80")
+
+
+def value(v):
+    if v.startswith("#"):
+        return v
+    for t in (int, float):
+        try:
+            return t(v)
+        except ValueError:
+            pass
+    return {"true": True, "false": False}.get(v.lower(), v)
+
+
+def kv(args):
+    return {k: value(v) for k, v in (a.split("=", 1) for a in args if "=" in a)}
+
+
+def send(body):
+    req = urllib.request.Request(URL + "/api/cmd", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        return json.load(e)
+    except urllib.error.URLError as e:
+        sys.exit(f"engine not reachable at {URL}: {e.reason}")
+
+
+def main(a):
+    if not a or a[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return
+    c, rest = a[0], a[1:]
+    if c == "play":
+        if not rest:
+            sys.exit("lights play <pattern> key=value ...")
+        res = send({"cmd": "play", "pattern": rest[0], "params": kv(rest[1:]), "loop": "--loop" in rest})
+    elif c == "set":
+        if len(rest) < 2:
+            sys.exit("lights set <pos|all|1,2,3> on|off|toggle [bri=..] [color=#hex] [transition=..]")
+        pos = rest[0] if rest[0] == "all" else [int(p) for p in rest[0].split(",")]
+        on = {"on": True, "off": False, "toggle": "toggle"}[rest[1]]
+        res = send({"cmd": "set", "pos": pos, "on": on, **kv(rest[2:])})
+    elif c == "patterns":
+        res = send({"cmd": "status"})
+        if "error" not in res:
+            for name, (doc, sig) in res["patterns"].items():
+                print(f"{name}{sig}\n    {doc.replace(chr(10), chr(10) + '    ')}")
+            return
+    elif c in ("status", "stop", "resume", "reload"):
+        res = send({"cmd": c})
+    else:
+        sys.exit(f"unknown command {c}\n{__doc__}")
+
+    if "error" in res:
+        sys.exit("error: " + res["error"])
+    lamps = " ".join(f"{l['pos']}:{'●' if l['on'] else '○'}" for l in res["lights"])
+    print(f"mode={res['mode']} pattern={res['current']} zigbee={res['mqtt']}  {lamps}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

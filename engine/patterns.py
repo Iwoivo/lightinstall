@@ -1,0 +1,151 @@
+"""Light patterns.
+
+Each pattern is `async def name(rig, **params)`.
+Positions are 1..rig.n going around the column (set by the mapping page).
+
+rig.set(pos, on=True, bri=254, color=None, transition=0)   one light
+rig.all(on=True, bri=254, color=None, transition=0)        all lights
+rig.frame([(on, bri), ...], color=None, transition=0)       all lights at once
+await rig.sleep(seconds)
+
+To add a pattern: write a function below with @pattern, then run `lights reload`.
+Keep traffic under ~25 light changes per second (Zigbee limit).
+"""
+import math
+import random
+
+PATTERNS = {}
+
+
+def pattern(fn):
+    PATTERNS[fn.__name__] = fn
+    return fn
+
+
+@pattern
+async def wait(rig, seconds=1.0):
+    """Do nothing for `seconds`."""
+    await rig.sleep(seconds)
+
+
+@pattern
+async def all_on(rig, bri=254, color=None, transition=0.5, hold=0.0):
+    """All lights on together."""
+    rig.all(True, bri=bri, color=color, transition=transition)
+    await rig.sleep(max(transition, 0) + hold)
+
+
+@pattern
+async def all_off(rig, transition=0.5, hold=0.0):
+    """All lights off together."""
+    rig.all(False, transition=transition)
+    await rig.sleep(max(transition, 0) + hold)
+
+
+@pattern
+async def circle(rig, step=0.3, laps=2, direction=1, width=1, bri=254, color=None):
+    """One light (or `width` lights) runs around the column.
+    step = seconds per move, direction = 1 or -1."""
+    n = rig.n
+    moves = int(laps * n)
+    for i in range(moves):
+        head = (i * direction) % n
+        lit = {(head - k * direction) % n for k in range(width)}
+        rig.frame([(p in lit, bri) for p in range(n)], color=color)
+        await rig.sleep(step)
+
+
+@pattern
+async def circle_ramp(rig, start=0.6, end=0.1, laps=4, direction=1, width=1, bri=254, color=None):
+    """Circle that speeds up (start > end) or slows down (start < end).
+    start/end = seconds per move at the beginning/end."""
+    n = rig.n
+    moves = max(2, int(laps * n))
+    for i in range(moves):
+        t = i / (moves - 1)
+        step = start + (end - start) * t
+        head = (i * direction) % n
+        lit = {(head - k * direction) % n for k in range(width)}
+        rig.frame([(p in lit, bri) for p in range(n)], color=color)
+        await rig.sleep(step)
+
+
+@pattern
+async def fill(rig, step=0.3, direction=1, bri=254, color=None, hold=1.0):
+    """Lights turn on one by one around the circle, then off one by one."""
+    n = rig.n
+    order = [(i * direction) % n + 1 for i in range(n)]
+    for p in order:
+        rig.set(p, True, bri=bri, color=color)
+        await rig.sleep(step)
+    await rig.sleep(hold)
+    for p in order:
+        rig.set(p, False)
+        await rig.sleep(step)
+
+
+@pattern
+async def all_then_off(rig, step=0.4, direction=1, bri=254, color=None, hold=1.5):
+    """All lights on at once, then off one by one around the circle."""
+    n = rig.n
+    rig.all(True, bri=bri, color=color)
+    await rig.sleep(hold)
+    for i in range(n):
+        rig.set((i * direction) % n + 1, False)
+        await rig.sleep(step)
+
+
+@pattern
+async def pulse(rig, cycles=3, period=3.0, low=10, high=254, color=None):
+    """All lights breathe slowly between `low` and `high` brightness."""
+    half = period / 2
+    for _ in range(int(cycles)):
+        rig.all(True, bri=high, color=color, transition=half)
+        await rig.sleep(half)
+        rig.all(True, bri=low, color=color, transition=half)
+        await rig.sleep(half)
+
+
+@pattern
+async def fade(rig, bri=254, seconds=3.0, color=None):
+    """All lights fade smoothly to `bri` (0 = off) over `seconds`."""
+    if bri <= 0:
+        rig.all(False, transition=seconds)
+    else:
+        rig.all(True, bri=bri, color=color, transition=seconds)
+    await rig.sleep(seconds)
+
+
+@pattern
+async def wave(rig, step=0.5, laps=2, direction=1, low=5, high=254, color=None):
+    """A soft brightness wave rotates around the column (smooth version of circle)."""
+    n = rig.n
+    for i in range(int(laps * n)):
+        head = (i * direction) % n
+        frame = []
+        for p in range(n):
+            d = min((p - head) % n, (head - p) % n)
+            level = max(0.0, math.cos(math.pi * d / max(2, n / 2)))
+            frame.append((True, int(low + (high - low) * level)))
+        rig.frame(frame, color=color, transition=step)
+        await rig.sleep(step)
+
+
+@pattern
+async def blink(rig, times=3, on_time=0.3, off_time=0.3, bri=254, color=None):
+    """All lights flash together."""
+    for _ in range(int(times)):
+        rig.all(True, bri=bri, color=color)
+        await rig.sleep(on_time)
+        rig.all(False)
+        await rig.sleep(off_time)
+
+
+@pattern
+async def sparkle(rig, count=20, step=0.2, bri=254, color=None):
+    """Random single lights flash."""
+    for _ in range(int(count)):
+        p = random.randint(1, rig.n)
+        rig.set(p, True, bri=bri, color=color)
+        await rig.sleep(step)
+        rig.set(p, False)

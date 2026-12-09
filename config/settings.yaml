@@ -1,0 +1,12 @@
+lights: 8                 # number of positions around the column
+show: shows/main.yaml     # the looping choreography
+auto_resume_minutes: 15   # back to the show after this long without commands (0 = never)
+
+mqtt:
+  host: localhost
+  port: 1883
+  base: zigbee2mqtt
+
+web:
+  host: 0.0.0.0
+  port: 80

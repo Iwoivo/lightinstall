@@ -1,0 +1,35 @@
+# Main choreography. Runs top to bottom, then loops forever.
+# Each step: a pattern name + its settings. List patterns with: lights patterns
+loop: true
+steps:
+  - pattern: circle          # slow circle
+    step: 0.5
+    laps: 2
+  - pattern: circle_ramp     # accelerate
+    start: 0.5
+    end: 0.08
+    laps: 5
+  - pattern: circle_ramp     # decelerate, other direction
+    start: 0.08
+    end: 0.5
+    laps: 4
+    direction: -1
+  - pattern: all_then_off    # all on, then off one by one
+    step: 0.4
+    hold: 2
+  - pattern: wait
+    seconds: 1
+  - pattern: fill
+    step: 0.25
+    direction: -1
+  - pattern: pulse
+    cycles: 3
+    period: 4
+  - pattern: wave
+    step: 0.5
+    laps: 2
+  - pattern: fade
+    bri: 0
+    seconds: 3
+  - pattern: wait
+    seconds: 2

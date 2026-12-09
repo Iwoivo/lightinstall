@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lights</title>
+<style>
+  :root { --bg:#0e0e10; --panel:#1a1a1e; --line:#2c2c33; --text:#eee; --dim:#888; --accent:#ffb347; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 system-ui, sans-serif; }
+  header { display:flex; gap:6px; padding:10px; position:sticky; top:0; background:var(--bg); z-index:2; }
+  header button { flex:1; }
+  main { padding:0 12px 40px; max-width:520px; margin:auto; }
+  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px;
+           padding:12px 10px; font-size:15px; cursor:pointer; }
+  button.on, header button.active { background:var(--accent); color:#000; border-color:var(--accent); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0; }
+  .status { color:var(--dim); font-size:13px; text-align:center; margin:6px 0; }
+  .status b { color:var(--text); }
+  svg { width:100%; max-width:360px; display:block; margin:auto; touch-action:manipulation; }
+  .lamp { cursor:pointer; }
+  .lamp text { font-size:14px; fill:#000; pointer-events:none; text-anchor:middle; dominant-baseline:central; }
+  .lamp .lbl { fill:var(--dim); font-size:10px; }
+  h3 { margin:18px 0 6px; font-size:14px; color:var(--dim); font-weight:600; text-transform:uppercase; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row > * { flex:1; }
+  input[type=range] { width:100%; }
+  .hidden { display:none; }
+  .bulbs button { margin:3px; padding:8px 10px; }
+  .bulbs button.done { opacity:.4; }
+  .bulbs button.sel { background:var(--accent); color:#000; }
+  .hint { background:var(--panel); border-radius:10px; padding:10px; font-size:14px; }
+</style>
+</head>
+<body>
+<header>
+  <button id="tabControl" class="active" onclick="tab('control')">Control</button>
+  <button id="tabMap" onclick="tab('map')">Map bulbs</button>
+</header>
+<main>
+  <div class="status" id="status">…</div>
+  <svg id="ring" viewBox="0 0 300 300"></svg>
+
+  <!-- CONTROL -->
+  <section id="control">
+    <div class="status">Tap a light to switch it on/off</div>
+    <div class="grid">
+      <button onclick="cmd({cmd:'resume'})">▶ Main show</button>
+      <button onclick="cmd({cmd:'stop'})">■ All off</button>
+    </div>
+    <h3>Speed</h3>
+    <div class="row"><span style="flex:0">slow</span><input id="speed" type="range" min="0.06" max="0.8" step="0.02" value="0.3" style="direction:rtl"><span style="flex:0">fast</span></div>
+    <div class="grid">
+      <button onclick="play('circle',{step:sp()})">Circle ↻</button>
+      <button onclick="play('circle',{step:sp(),direction:-1})">Circle ↺</button>
+      <button onclick="play('circle_ramp',{start:0.6,end:0.08})">Accelerate</button>
+      <button onclick="play('circle_ramp',{start:0.08,end:0.6})">Decelerate</button>
+      <button onclick="play('all_then_off',{step:sp()})">All on → off 1 by 1</button>
+      <button onclick="play('fill',{step:sp()})">Fill / empty</button>
+      <button onclick="play('pulse',{})">Pulse</button>
+      <button onclick="play('wave',{step:Math.max(0.3,sp())})">Wave</button>
+      <button onclick="play('blink',{})">Blink</button>
+      <button onclick="play('sparkle',{step:sp()})">Sparkle</button>
+      <button onclick="play('all_on',{})">All on</button>
+      <button onclick="play('fade',{bri:0,seconds:3})">Fade out</button>
+    </div>
+    <label class="row" style="justify-content:center;gap:6px"><input type="checkbox" id="loop" style="flex:0"> repeat pattern</label>
+  </section>
+
+  <!-- MAP -->
+  <section id="map" class="hidden">
+    <div class="hint" id="mapHint"></div>
+    <div class="bulbs" id="bulbs"></div>
+    <div class="grid">
+      <button onclick="clearMap()">Clear all</button>
+      <button onclick="saveMap()" class="on">Save map</button>
+    </div>
+  </section>
+</main>
+
+<script>
+let S = null, view = 'control', draft = [], selected = null;
+const $ = id => document.getElementById(id);
+const sp = () => +$('speed').value;
+
+async function cmd(c) {
+  const r = await fetch('/api/cmd', {method:'POST', body:JSON.stringify(c)});
+  const j = await r.json();
+  if (j.error) alert(j.error); else { S = j; render(); }
+}
+const play = (pattern, params) => cmd({cmd:'play', pattern, params, loop:$('loop').checked});
+
+function tab(v) {
+  view = v;
+  $('control').classList.toggle('hidden', v !== 'control');
+  $('map').classList.toggle('hidden', v !== 'map');
+  $('tabControl').classList.toggle('active', v === 'control');
+  $('tabMap').classList.toggle('active', v === 'map');
+  if (v === 'map') { draft = S.lights.map(l => l.name); selected = null; cmd({cmd:'mapping', active:true}); }
+  else if (S && S.mode === 'mapping') cmd({cmd:'mapping', active:false});
+}
+
+function lampClick(pos) {
+  if (view === 'control') return cmd({cmd:'set', pos, on:'toggle'});
+  if (!selected) return;
+  draft = draft.map(n => n === selected ? null : n);
+  draft[pos - 1] = selected;
+  selected = null;
+  nextBulb();
+}
+
+function pickBulb(name) {
+  selected = name;
+  cmd({cmd:'identify', name});
+  render();
+}
+function nextBulb() {
+  const left = S.devices.filter(d => !draft.includes(d));
+  if (left.length) pickBulb(left[0]); else render();
+}
+function clearMap() { draft = draft.map(() => null); selected = null; render(); }
+async function saveMap() {
+  await cmd({cmd:'save_map', positions:draft});
+  tab('control');
+}
+
+function render() {
+  if (!S) return;
+  $('status').innerHTML = `mode <b>${S.mode}</b>${S.current ? ' · <b>' + S.current + '</b>' : ''} · zigbee <b>${S.mqtt}</b>`;
+  const n = S.lights.length, R = 115, svg = [];
+  svg.push(`<circle cx="150" cy="150" r="22" fill="#333"/>`);
+  S.lights.forEach((l, i) => {
+    const a = -Math.PI / 2 + i * 2 * Math.PI / n, x = 150 + R * Math.cos(a), y = 150 + R * Math.sin(a);
+    let fill, name;
+    if (view === 'map') {
+      name = draft[i];
+      fill = name ? '#6a6' : '#333';
+    } else {
+      name = l.name;
+      const k = l.on ? 0.25 + 0.75 * l.bri / 254 : 0;
+      fill = l.on ? (l.color || `rgba(255,200,120,${k})`) : '#222';
+    }
+    svg.push(`<g class="lamp" onclick="lampClick(${l.pos})">
+      <circle cx="${x}" cy="${y}" r="24" fill="${fill}" stroke="${view==='map' && selected ? '#ffb347' : '#444'}" stroke-width="2"/>
+      <text x="${x}" y="${y}" style="fill:${fill === '#222' || fill === '#333' ? '#888' : '#000'}">${l.pos}</text>
+      <text class="lbl" x="${x}" y="${y + 34}">${name || '—'}</text></g>`);
+  });
+  $('ring').innerHTML = svg.join('');
+
+  if (view === 'map') {
+    const left = S.devices.filter(d => !draft.includes(d));
+    $('mapHint').innerHTML = !S.devices.length ? 'No bulbs found. Pair them in Zigbee2MQTT first.'
+      : selected ? `<b>${selected}</b> is flashing. Tap its position on the circle.`
+      : left.length ? `Tap a bulb below to flash it (${left.length} left).`
+      : 'All bulbs placed. Press <b>Save map</b>.';
+    $('bulbs').innerHTML = S.devices.map(d =>
+      `<button class="${d === selected ? 'sel' : draft.includes(d) ? 'done' : ''}" onclick="pickBulb('${d}')">${d}</button>`).join('');
+  }
+}
+
+async function poll() {
+  try { S = await (await fetch('/api/state')).json(); render(); } catch (e) { $('status').textContent = 'offline…'; }
+  setTimeout(poll, 300);
+}
+poll();
+</script>
+</body>
+</html>
