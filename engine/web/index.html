@@ -64,7 +64,7 @@
       <button onclick="cmd({cmd:'set', pos:lampSel, on:false})">Off</button>
     </div>
     <h3>Colour · drag ① and ②</h3>
-    <div id="wheel" class="wheel"><canvas id="wheelC" width="480" height="480"></canvas>
+    <div id="wheel" class="wheel"><canvas id="wheelC" width="300" height="300"></canvas>
       <div class="hdl" id="h2">2</div><div class="hdl" id="h1">1</div></div>
     <div class="chips">
       <button onclick="setActive('#ffc58f')">Warm white</button>
@@ -128,8 +128,9 @@ const sp = () => +$('speed').value;
 const R = 100;  // svg units for map radius 1
 
 async function cmd(c) {
-  const r = await fetch('/api/cmd', {method:'POST', body:JSON.stringify(c)});
-  const j = await r.json();
+  let j;
+  try { j = await getJSON('/api/cmd', {method:'POST', body:JSON.stringify(c)}); }
+  catch (e) { $('status').textContent = 'not sent – connection problem'; return; }
   if (j.error) alert(j.error); else { S = j; render(); }
 }
 const PRESETS = [
@@ -404,9 +405,17 @@ function render() {
   }
 }
 
+// fetch with a time limit, so a stalled connection never freezes the page
+async function getJSON(url, opts = {}, ms = 4000) {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+  try { return await (await fetch(url, {...opts, signal: ac.signal, cache: 'no-store'})).json(); }
+  finally { clearTimeout(t); }
+}
+let fails = 0;
 async function poll() {
-  try { S = await (await fetch('/api/state')).json(); render(); } catch (e) { $('status').textContent = 'offline…'; }
-  setTimeout(poll, 300);
+  try { S = await getJSON('/api/state'); fails = 0; render(); }
+  catch (e) { fails++; $('status').textContent = 'connection lost… retrying'; }
+  setTimeout(poll, document.hidden ? 2000 : fails ? 1500 : 400);
 }
 poll();
 </script>

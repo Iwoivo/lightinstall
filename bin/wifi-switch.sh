@@ -11,6 +11,7 @@ ap_clients() { iw dev $IF station dump 2>/dev/null | grep -c '^Station'; }
 hotspot_seen() { nmcli -t -f SSID dev wifi list ifname $IF --rescan yes 2>/dev/null | grep -qxF "$HOTSPOT_SSID"; }
 
 while true; do
+  iw dev $IF set power_save off 2>/dev/null   # power saving makes the page stall
   cur=$(current)
   if [ -n "$cur" ] && [ "$cur" != "$AP" ]; then
     :   # connected to the hotspot: nothing to do

@@ -497,6 +497,11 @@ class Engine:
         elif cmd == "save_map":
             self.save_map(c.get("lamps", []))
             self.start_show()
+        elif cmd == "patterns":
+            st = self.state()
+            st["patterns"] = {k: (inspect.getdoc(f) or "", str(inspect.signature(f)).replace("(rig, ", "(").replace("(rig)", "()"))
+                              for k, f in patterns.PATTERNS.items()}
+            return st
         elif cmd not in (None, "status"):
             return {"error": f"unknown command {cmd}"}
         return self.state()
@@ -538,8 +543,6 @@ class Engine:
             "join_left": max(0, int(self.join_until - time.time())),
             "msg": self.msg,
             "touchlink": self.touchlink,
-            "patterns": {k: (inspect.getdoc(f) or "", str(inspect.signature(f)).replace("(rig, ", "(").replace("(rig)", "()"))
-                         for k, f in patterns.PATTERNS.items()},
         }
 
 

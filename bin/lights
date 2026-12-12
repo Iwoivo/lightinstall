@@ -61,7 +61,7 @@ def main(a):
         on = {"on": True, "off": False, "toggle": "toggle"}[rest[1]]
         res = send({"cmd": "set", "pos": pos, "on": on, **kv(rest[2:])})
     elif c == "patterns":
-        res = send({"cmd": "status"})
+        res = send({"cmd": "patterns"})
         if "error" not in res:
             for name, (doc, sig) in res["patterns"].items():
                 print(f"{name}{sig}\n    {doc.replace(chr(10), chr(10) + '    ')}")
