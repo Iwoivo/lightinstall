@@ -32,6 +32,10 @@ steps:
   - pattern: pulse
     cycles: 3
     period: 4
+  - pattern: drift           # one lamp at a time slowly fades out
+    fade: 3
+    hold: 2
+    cycles: 8
   - pattern: wave
     step: 0.5
     laps: 2

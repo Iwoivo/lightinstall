@@ -186,3 +186,25 @@ async def whirl(rig, seconds_per_turn=3.0, turns=3, end_seconds_per_turn=None, d
         await rig.sleep(tick)
         pos = (pos + direction * tick / spt) % 1.0
         t_turns += tick / spt
+
+
+@pattern
+async def drift(rig, fade=3.0, hold=2.0, cycles=20, bri=254, low=0, color=None):
+    """All lamps on; one random lamp at a time slowly fades out. As it comes back,
+    the next one fades out, so only one is ever dark. low = brightness of the dark lamp (0 = off)."""
+    import random
+    rig.all(True, bri=bri, color=color, transition=fade)
+    prev = None
+    for _ in range(int(cycles)):
+        p = random.choice([x for x in range(1, rig.n + 1) if x != prev] or [1])
+        if prev:
+            rig.set(prev, True, bri=bri, color=color, transition=fade)  # back on ...
+        if low > 0:                                                    # ... while the next fades
+            rig.set(p, True, bri=low, color=color, transition=fade)
+        else:
+            rig.set(p, False, transition=fade)
+        await rig.sleep(fade + hold)
+        prev = p
+    if prev:
+        rig.set(prev, True, bri=bri, color=color, transition=fade)
+        await rig.sleep(fade)

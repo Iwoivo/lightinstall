@@ -655,7 +655,8 @@ def make_app(engine):
     web_dir = Path(__file__).parent / "web"
 
     async def index(_):
-        return web.FileResponse(web_dir / "index.html")
+        # no-cache: the phone always gets the newest page after an update
+        return web.FileResponse(web_dir / "index.html", headers={"Cache-Control": "no-cache"})
 
     async def state(_):
         return web.json_response(engine.state())
