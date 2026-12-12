@@ -108,6 +108,8 @@ class Engine:
         self.looks.setdefault("color_period", 20.0)  # seconds for colour 1 -> 2 -> 1
         self.looks.setdefault("color_spread", True)  # colours travel around the tree
         self.label = "show"  # which preset button is active
+        self.last_play = None  # last preset command (to come back after editing)
+        self.identifying = None
         self.lamps = self.load_map()   # [{name, x, y}] in position order
         self.make_rig()
         self.devices = []  # bulb friendly names from Zigbee2MQTT
@@ -350,6 +352,7 @@ class Engine:
         self.last_cmd = time.time()
         cmd = c.get("cmd")
         if cmd == "play":
+            self.last_play = dict(c)
             name = c.get("pattern")
             fn = patterns.PATTERNS.get(name)
             if not fn:
@@ -392,13 +395,30 @@ class Engine:
             importlib.reload(patterns)
             if self.mode == "show":
                 self.start_show()
+        elif cmd == "edit":
+            # editing a lamp: pause effects, all lamps steady on in their colours
+            if c.get("active"):
+                if self.mode != "edit":
+                    self.before_edit = (self.mode, self.last_play)
+                self.stop_task()
+                self.mode = "edit"
+                self.current = None
+                self.rig.all(True, bri=254, transition=1.0)
+            elif self.mode == "edit":
+                mode, last = getattr(self, "before_edit", ("show", None))
+                if mode == "manual" and last:
+                    self.rig.all(True, bri=254, transition=1.0)
+                    return self.command(last)
+                self.start_show()
         elif cmd == "mapping":
             if c.get("active"):
                 self.stop_task()
                 self.mode = "mapping"
                 self.current = None
-                for name in self.devices:
-                    self.send(name, {"state": "OFF", "transition": 0})
+                self.label = None
+                self.identifying = None
+                for name in self.devices:  # calm: everything softly on
+                    self.send(name, {"state": "ON", "brightness": 50, "transition": 1.5})
             else:
                 self.start_show()
         elif cmd == "master":
@@ -482,10 +502,16 @@ class Engine:
         return self.state()
 
     async def identify(self, name):
+        """Blink one bulb. While mapping the others stay softly on and it stays bright until the next."""
+        mapping = self.mode == "mapping"
+        if mapping and self.identifying and self.identifying != name:
+            self.send(self.identifying, {"state": "ON", "brightness": 50, "transition": 0.5})
+        self.identifying = name
+        low = {"state": "ON", "brightness": 5, "transition": 0} if mapping else {"state": "OFF", "transition": 0}
         for _ in range(3):
             self.send(name, {"state": "ON", "brightness": 254, "transition": 0})
             await asyncio.sleep(0.4)
-            self.send(name, {"state": "OFF", "transition": 0})
+            self.send(name, low)
             await asyncio.sleep(0.4)
         self.send(name, {"state": "ON", "brightness": 254, "transition": 0})
 

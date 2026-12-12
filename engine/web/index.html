@@ -79,7 +79,7 @@
     </div>
   </div>
   <section id="control">
-    <div class="status">Top view · tap a lamp to set its colour</div>
+    <div class="status">Top view · tap a lamp to set its colour (effects pause, all lamps steady)</div>
     <div class="grid" id="mainBtns">
       <button data-label="show" onclick="cmd({cmd:'resume'})">▶ Main show</button>
       <button data-label="off" onclick="cmd({cmd:'stop'})">■ All off</button>
@@ -176,7 +176,7 @@ const busy = id => document.activeElement === $(id);
 
 // lamp panel
 let lampSel = null;
-function openLamp(pos) { lampSel = pos; $('lampPanel').classList.remove('hidden'); render(); }
+function openLamp(pos) { if (!lampSel) cmd({cmd:'edit', active:true}); lampSel = pos; $('lampPanel').classList.remove('hidden'); render(); }
 // ---- colour wheel (hue = angle, saturation = distance from centre)
 let dragging = false, activeH = 'color';
 function hsv2rgb(h, s, v) {
@@ -254,7 +254,7 @@ function toggle2(on) {
   cmd({cmd:'lamp', pos:lampSel, color2: rgb2hex(hsv2rgb((h + 180) % 360, Math.max(s, 0.7), 1))});
 }
 
-function closeLamp() { lampSel = null; $('lampPanel').classList.add('hidden'); render(); }
+function closeLamp() { if (lampSel) cmd({cmd:'edit', active:false}); lampSel = null; $('lampPanel').classList.add('hidden'); render(); }
 function renderLamp() {
   const l = S.lights.find(x => x.pos === lampSel);
   if (!l) return closeLamp();
