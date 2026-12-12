@@ -208,3 +208,27 @@ async def drift(rig, fade=3.0, hold=2.0, cycles=20, bri=254, low=0, color=None):
     if prev:
         rig.set(prev, True, bri=bri, color=color, transition=fade)
         await rig.sleep(fade)
+
+
+@pattern
+async def christmas(rig, step=1.2, fade=1.5, cycles=60, bri=254, low=50,
+                    colors=("#ff2a1a", "#1fbf3a", "#ffb43c", "k2700")):
+    """Christmas: red, green, gold and warm white. Lamps softly twinkle (dim and brighten)
+    and slowly swap colours, all with smooth fades."""
+    import random
+    cur = [random.choice(colors) for _ in range(rig.n)]
+    for p in range(1, rig.n + 1):
+        rig.set(p, True, bri=bri, color=cur[p - 1], transition=fade)
+    await rig.sleep(fade)
+    dimmed = None
+    for _ in range(int(cycles)):
+        if dimmed:  # bring the twinkling lamp back up, often in a new colour
+            if random.random() < 0.6:
+                cur[dimmed - 1] = random.choice([c for c in colors if c != cur[dimmed - 1]])
+            rig.set(dimmed, True, bri=bri, color=cur[dimmed - 1], transition=fade)
+        dimmed = random.choice([x for x in range(1, rig.n + 1) if x != dimmed] or [1])
+        rig.set(dimmed, True, bri=low, color=cur[dimmed - 1], transition=fade)
+        await rig.sleep(step)
+    if dimmed:
+        rig.set(dimmed, True, bri=bri, color=cur[dimmed - 1], transition=fade)
+        await rig.sleep(fade)
