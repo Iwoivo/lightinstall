@@ -376,7 +376,11 @@ class Engine:
             await asyncio.sleep(60)
 
     async def do_update(self):
-        code, out = await self.git("pull", "--ff-only")
+        try:  # get the newest if online; works offline with what was already downloaded
+            await asyncio.wait_for(self.git("fetch", "-q", "origin"), 20)
+        except Exception:
+            pass
+        code, out = await self.git("merge", "--ff-only", "@{u}")
         if code != 0:
             self.msg = "Update failed: " + out[-200:]
             return

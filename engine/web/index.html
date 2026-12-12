@@ -60,7 +60,7 @@
   <div class="status" id="status">…</div>
   <div id="upd" class="hint hidden" style="display:flex;gap:10px;align-items:center">
     <span style="flex:1">New version ready. Lights blink for a few seconds while installing.</span>
-    <button class="on" onclick="if (confirm('Install the update now? Lights blink briefly.')) cmd({cmd:'update'})">Update</button>
+    <button class="on" onclick="if (confirm('Install the update now? Lights blink briefly.')) startUpdate()">Update</button>
   </div>
   <svg id="top" class="" viewBox="-110 -110 220 220" onclick="svgClick(event)"></svg>
 
@@ -381,6 +381,8 @@ function render() {
   if (!S) return;
   if (view === 'bulbs') renderBulbs();
   $('upd').classList.toggle('hidden', !S.update_ready);
+  if (S.msg && S.msg.startsWith('Update')) $('status').textContent = S.msg;
+  if (updating && !S.update_ready) location.reload();
   if (view === 'control') {
     document.querySelectorAll('[data-label]').forEach(b => b.classList.toggle('on', b.dataset.label === S.label));
     if (!busy('master')) $('master').value = S.master;
@@ -434,7 +436,15 @@ async function getJSON(url, opts = {}, ms = 4000) {
   try { return await (await fetch(url, {...opts, signal: ac.signal, cache: 'no-store'})).json(); }
   finally { clearTimeout(t); }
 }
-let fails = 0;
+let fails = 0, updating = false;
+async function startUpdate() {
+  for (let i = 0; i < 3; i++) {  // retry: the Wi-Fi can be flaky
+    try { await getJSON('/api/cmd', {method:'POST', body:JSON.stringify({cmd:'update'})}, 8000); updating = true;
+          $('status').textContent = 'Installing… the page reloads by itself'; return; }
+    catch (e) { await new Promise(r => setTimeout(r, 1000)); }
+  }
+  $('status').textContent = 'Update not sent – connection problem';
+}
 async function poll() {
   try { S = await getJSON('/api/state'); fails = 0; render(); }
   catch (e) { fails++; $('status').textContent = 'connection lost… retrying'; }
