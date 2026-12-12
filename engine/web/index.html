@@ -28,17 +28,24 @@
   .bulbs button { padding:8px 10px; }
   .bulbs button.done { opacity:.45; }
   .bulbs button.sel { background:var(--accent); color:#000; }
+  .dev { background:var(--panel); border-radius:10px; padding:10px; margin:6px 0; }
+  .dev .nm { font-weight:600; }
+  .dev .md { color:var(--dim); font-size:12px; }
+  .dev .row { margin-top:8px; flex-wrap:wrap; }
+  .dev button { padding:8px 10px; font-size:14px; }
+  button.new { background:#2d4a2d; border-color:#4a7a4a; }
   .hint { background:var(--panel); border-radius:10px; padding:10px; font-size:14px; margin-top:8px; }
 </style>
 </head>
 <body>
 <header>
   <button id="tabControl" class="active" onclick="tab('control')">Control</button>
-  <button id="tabMap" onclick="tab('map')">Map bulbs</button>
+  <button id="tabMap" onclick="tab('map')">Map</button>
+  <button id="tabBulbs" onclick="tab('bulbs')">Bulbs</button>
 </header>
 <main>
   <div class="status" id="status">…</div>
-  <svg id="top" viewBox="-110 -110 220 220" onclick="svgClick(event)"></svg>
+  <svg id="top" class="" viewBox="-110 -110 220 220" onclick="svgClick(event)"></svg>
 
   <section id="control">
     <div class="status">Top view · tap a lamp to switch it</div>
@@ -69,6 +76,18 @@
     <label class="row" style="justify-content:center"><input type="checkbox" id="loop"> repeat pattern</label>
   </section>
 
+  <section id="bulbs" class="hidden">
+    <div class="hint" id="msg">Add a new bulb: press <b>Pairing ON</b>, then switch the bulb on close to the Pi.</div>
+    <div class="grid">
+      <button id="joinBtn" onclick="cmd({cmd:'permit_join', on: !(S.join_left > 0)})">Pairing ON</button>
+      <button onclick="cmd({cmd:'touchlink_scan'})">Touchlink scan</button>
+    </div>
+    <div id="tl"></div>
+    <h3 id="count">Paired bulbs</h3>
+    <div id="dlist"></div>
+    <div class="status" style="margin-top:14px">Bulb won't pair? Touchlink: hold it right next to the dongle, scan, then reset.</div>
+  </section>
+
   <section id="map" class="hidden">
     <div class="hint" id="mapHint"></div>
     <div class="bulbs" id="bulbs"></div>
@@ -94,10 +113,11 @@ const play = (pattern, params) => cmd({cmd:'play', pattern, params, loop:$('loop
 
 function tab(v) {
   view = v;
-  $('control').classList.toggle('hidden', v !== 'control');
-  $('map').classList.toggle('hidden', v !== 'map');
-  $('tabControl').classList.toggle('active', v === 'control');
-  $('tabMap').classList.toggle('active', v === 'map');
+  for (const t of ['control', 'map', 'bulbs']) {
+    $(t).classList.toggle('hidden', v !== t);
+    $('tab' + t[0].toUpperCase() + t.slice(1)).classList.toggle('active', v === t);
+  }
+  $('top').classList.toggle('hidden', v === 'bulbs');
   if (v === 'map') {
     draft = S.lights.filter(l => l.name).map(l => ({name:l.name, x:l.x, y:l.y}));
     selected = null;
@@ -129,9 +149,52 @@ function nextBulb() {
 function clearMap() { draft = []; selected = null; nextBulb(); }
 async function saveMap() { await cmd({cmd:'save_map', lamps:draft}); tab('control'); }
 
+// ---- bulbs tab
+function nextName() {
+  const used = new Set(S.zdevices.map(d => d.name));
+  for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if (!used.has('bulb_' + c)) return 'bulb_' + c;
+  return 'bulb_' + S.zdevices.length;
+}
+function renameAsk(name) {
+  const to = prompt('New name for ' + name, nextName());
+  if (to) cmd({cmd:'rename', name, to});
+}
+function removeAsk(name) {
+  if (confirm('Remove ' + name + ' from the network?')) cmd({cmd:'remove', name, force:true});
+}
+let lastBulbs = '';
+function renderBulbs() {
+  const j = S.join_left;
+  $('joinBtn').textContent = j > 0 ? `Pairing ON · ${Math.floor(j / 60)}:${String(j % 60).padStart(2, '0')} (tap to stop)` : 'Pairing ON';
+  $('joinBtn').classList.toggle('on', j > 0);
+  if (S.msg) $('msg').textContent = S.msg;
+  // only redraw the list when it changed (keeps taps working)
+  const key = JSON.stringify([S.zdevices, S.touchlink]);
+  if (key === lastBulbs) return;
+  lastBulbs = key;
+  $('count').textContent = `Paired bulbs (${S.zdevices.length})`;
+  const list = [...S.zdevices].sort((a, b) => b.name.startsWith('0x') - a.name.startsWith('0x'));
+  $('dlist').innerHTML = list.map(d => {
+    const unnamed = d.name.startsWith('0x');
+    const n = JSON.stringify(d.name).replace(/"/g, '&quot;');
+    return `<div class="dev"><div class="nm">${d.name}${d.ready ? '' : ' · <span style="color:#fb4">setting up…</span>'}</div>
+      <div class="md">${d.model}</div>
+      <div class="row">
+        ${unnamed ? `<button class="new" onclick="cmd({cmd:'rename',name:${n},to:nextName()})">Name it ${nextName()}</button>` : ''}
+        <button onclick="cmd({cmd:'identify',name:${n}})">Flash</button>
+        <button onclick="renameAsk(${n})">Rename</button>
+        <button onclick="removeAsk(${n})">Remove</button>
+      </div></div>`;
+  }).join('') || '<div class="status">No bulbs yet.</div>';
+  $('tl').innerHTML = S.touchlink.map(t =>
+    `<div class="dev"><div class="nm">Found ${t.ieee_address}</div><div class="md">channel ${t.channel}</div>
+     <div class="row"><button class="new" onclick='cmd({cmd:"touchlink_reset",ieee_address:"${t.ieee_address}",channel:${t.channel}})'>Factory reset this bulb</button></div></div>`).join('');
+}
+
 // ---- drawing
 function render() {
   if (!S) return;
+  if (view === 'bulbs') renderBulbs();
   $('status').innerHTML = `mode <b>${S.mode}</b>${S.current ? ' · <b>' + S.current + '</b>' : ''} · zigbee <b>${S.mqtt}</b>`;
   const g = [];
   g.push(`<circle r="${R}" fill="#151518" stroke="#2a2a30"/>`);
