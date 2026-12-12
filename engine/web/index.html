@@ -43,6 +43,9 @@
          font-size:13px; color:#000; pointer-events:none; }
   .hdl.active { border-color:var(--accent); width:40px; height:40px; margin:-20px 0 0 -20px; }
   .chips { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; }
+  .whites { display:flex; gap:5px; flex:1 1 100%; min-width:0; margin-bottom:4px; }
+  .whites button { flex:1 1 0; min-width:0; padding:8px 0; font-size:11px; color:#000; border:2px solid transparent; border-radius:10px; line-height:1.1; }
+  .whites button.sel { border-color:#fff; box-shadow:0 0 0 2px var(--accent); }
   .chips button { padding:8px 12px; font-size:14px; }
   .hint { background:var(--panel); border-radius:10px; padding:10px; font-size:14px; margin-top:8px; }
 </style>
@@ -67,12 +70,11 @@
       <button onclick="cmd({cmd:'set', pos:lampSel, on:true})">On</button>
       <button onclick="cmd({cmd:'set', pos:lampSel, on:false})">Off</button>
     </div>
-    <h3>Colour · drag ① and ②</h3>
+    <h3>Colour · drag ① and ② · whites in kelvin below</h3>
     <div id="wheel" class="wheel"><canvas id="wheelC" width="300" height="300"></canvas>
       <div class="hdl" id="h2">2</div><div class="hdl" id="h1">1</div></div>
     <div class="chips">
-      <button onclick="setActive('#ffc58f')">Warm white</button>
-      <button onclick="setActive('#ffffff')">White</button>
+      <div id="whites" class="whites"></div>
       <label><input type="checkbox" id="use2" onchange="toggle2(this.checked)"> fade to colour ②</label>
     </div>
     <h3>Brightness (remembered)</h3>
@@ -196,6 +198,18 @@ function rgb2hsv([r, g, b]) {
   if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return [(h * 60 + 360) % 360, mx ? d / mx : 0, mx];
 }
+// whites are stored as 'k2700'; for drawing they become an approximate RGB
+function k2hex(k) {
+  const t = k / 100;
+  const r = t <= 66 ? 255 : 329.7 * (t - 60) ** -0.1332;
+  const g = t <= 66 ? 99.47 * Math.log(t) - 161.12 : 288.1 * (t - 60) ** -0.0755;
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5 * Math.log(t - 10) - 305.04;
+  // lightened for the screen: the bulb itself makes a true white
+  return '#' + [r, g, b].map(v => Math.round(Math.max(0, Math.min(255, v)) * 0.45 + 255 * 0.55).toString(16).padStart(2, '0')).join('');
+}
+const disp = c => c && c.startsWith('k') ? k2hex(+c.slice(1)) : c;
+const WHITES = [2500, 2700, 3000, 3300, 3600, 4000];
+$('whites').innerHTML = WHITES.map(k => `<button data-k="k${k}" style="background:${k2hex(k)}" onclick="setActive('k${k}')">${k}</button>`).join('');
 const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const rgb2hex = c => '#' + c.map(x => x.toString(16).padStart(2, '0')).join('');
 (function drawWheel() {
@@ -255,9 +269,9 @@ function setActive(hex) { cmd({cmd:'lamp', pos:lampSel, [activeH]:hex}); }
 function toggle2(on) {
   const l = S.lights.find(x => x.pos === lampSel);
   if (!on) { activeH = 'color'; return cmd({cmd:'lamp', pos:lampSel, color2:null}); }
-  const [h, s] = rgb2hsv(hex2rgb(l.lamp_color || '#ff3b30'));   // start with the opposite colour
+  const [h, s] = rgb2hsv(hex2rgb(disp(l.lamp_color) || '#ff3b30'));   // start with the opposite colour
   activeH = 'color2';
-  cmd({cmd:'lamp', pos:lampSel, color2: rgb2hex(hsv2rgb((h + 180) % 360, Math.max(s, 0.15), 1))});
+  return cmd({cmd:'lamp', pos:lampSel, color2: rgb2hex(hsv2rgb((h + 180) % 360, Math.max(s, 0.15), 1))});
 }
 
 function closeLamp() { if (lampSel) cmd({cmd:'edit', active:false}); lampSel = null; $('lampPanel').classList.add('hidden'); render(); }
@@ -266,11 +280,13 @@ function renderLamp() {
   if (!l) return closeLamp();
   $('lpTitle').textContent = `Lamp ${l.pos} · ${l.name || 'not mapped'}`;
   if (!dragging) {
-    placeHandle('h1', l.lamp_color || '#ffc58f');
+    placeHandle('h1', disp(l.lamp_color) || k2hex(2700));
     $('h2').style.display = l.color2 ? '' : 'none';
-    if (l.color2) placeHandle('h2', l.color2);
-    $('use2').checked = !!l.color2;
-    if (!l.color2 && activeH === 'color2') activeH = 'color';
+    if (l.color2) placeHandle('h2', disp(l.color2));
+    const cur = activeH === 'color2' ? l.color2 : l.lamp_color;
+    document.querySelectorAll('#whites button').forEach(b => b.classList.toggle('sel', b.dataset.k === cur));
+    if (document.activeElement !== $('use2')) $('use2').checked = !!l.color2;
+    if (!l.color2 && activeH === 'color2' && !$('use2').checked) activeH = 'color';
     $('h1').classList.toggle('active', activeH === 'color' && !!l.color2);
     $('h2').classList.toggle('active', activeH === 'color2');
   }
@@ -392,7 +408,7 @@ function render() {
     const x = l.x * R, y = l.y * R;
     let fill = '#2a2a2e', txt = '#999';
     if (view === 'map') { fill = l.name === selected ? '#ffb347' : '#6a6'; txt = '#000'; }
-    else if (l.on) { fill = l.color || '#ffc58f'; txt = '#000'; }
+    else if (l.on) { fill = disp(l.color) || k2hex(2700); txt = '#000'; }
     g.push(`<g class="lamp" onclick="lampClick(${i}, event)">
       <circle cx="${x}" cy="${y}" r="10" fill="${fill}" fill-opacity="${view === 'control' && l.on ? 0.35 + 0.65 * l.bri / 254 : 1}" stroke="${view === 'control' && l.pos === lampSel ? '#fff' : '#555'}" stroke-width="${view === 'control' && l.pos === lampSel ? 2 : 1}"/>
       <text x="${x}" y="${y}" font-size="8" fill="${txt}">${view === 'map' ? '' : l.pos}</text>

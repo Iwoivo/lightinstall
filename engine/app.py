@@ -20,8 +20,22 @@ log = logging.getLogger("engine")
 
 # ---------------------------------------------------------------- lights
 
+def kelvin_hex(k):
+    """Approximate RGB of a white of k kelvin (for blending and the preview)."""
+    import math
+    t = k / 100
+    r = 255 if t <= 66 else 329.7 * (t - 60) ** -0.1332
+    g = 99.47 * math.log(t) - 161.12 if t <= 66 else 288.1 * (t - 60) ** -0.0755
+    b = 255 if t >= 66 else (0 if t <= 19 else 138.5 * math.log(t - 10) - 305.04)
+    return "#" + "".join(f"{int(max(0, min(255, v))):02x}" for v in (r, g, b))
+
+
 def mix(a, b, t):
-    """Blend two #rrggbb colours, t = 0..1."""
+    """Blend two colours, t = 0..1. Colours are '#rrggbb' or 'k2700' (white, kelvin)."""
+    if a.startswith("k") and b.startswith("k"):
+        return f"k{round(int(a[1:]) + (int(b[1:]) - int(a[1:])) * t)}"
+    a = kelvin_hex(int(a[1:])) if a.startswith("k") else a
+    b = kelvin_hex(int(b[1:])) if b.startswith("k") else b
     ca = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
     cb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
     return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb))
@@ -65,7 +79,10 @@ class Rig:
         if on:
             payload["brightness"] = bri
             if color:
-                payload["color"] = {"hex": color}
+                if color.startswith("k"):  # true white from the bulb's white LEDs
+                    payload["color_temp"] = max(153, min(500, round(1e6 / int(color[1:]))))
+                else:
+                    payload["color"] = {"hex": color}
         self.out(pos, payload)
 
     def all(self, on=True, bri=254, color=None, transition=0.0):
