@@ -34,6 +34,13 @@
   .dev .row { margin-top:8px; flex-wrap:wrap; }
   .dev button { padding:8px 10px; font-size:14px; }
   button.new { background:#2d4a2d; border-color:#4a7a4a; }
+  .val { width:38px; text-align:right; color:var(--dim); font-size:13px; }
+  .sheet { background:#1c1c21; border:1px solid var(--line); border-radius:14px; padding:12px 14px 14px; margin:8px 0; }
+  .swatches { display:flex; flex-wrap:wrap; gap:10px; }
+  .swatches button, .swatches label { width:38px; height:38px; border-radius:50%; padding:0; border:2px solid #333; }
+  .swatches .sel { border-color:#fff; box-shadow:0 0 0 2px var(--accent); }
+  .swatches label { display:flex; align-items:center; justify-content:center; background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red); position:relative; }
+  .swatches input { opacity:0; position:absolute; inset:0; }
   .hint { background:var(--panel); border-radius:10px; padding:10px; font-size:14px; margin-top:8px; }
 </style>
 </head>
@@ -47,34 +54,35 @@
   <div class="status" id="status">…</div>
   <svg id="top" class="" viewBox="-110 -110 220 220" onclick="svgClick(event)"></svg>
 
-  <section id="control">
-    <div class="status">Top view · tap a lamp to switch it</div>
+  <div id="lampPanel" class="sheet hidden">
+    <div class="row"><b id="lpTitle" style="flex:1"></b><button onclick="closeLamp()">✕</button></div>
     <div class="grid">
-      <button onclick="cmd({cmd:'resume'})">▶ Main show</button>
-      <button onclick="cmd({cmd:'stop'})">■ All off</button>
+      <button onclick="cmd({cmd:'set', pos:lampSel, on:true})">On</button>
+      <button onclick="cmd({cmd:'set', pos:lampSel, on:false})">Off</button>
     </div>
+    <h3>Colour (remembered)</h3>
+    <div class="swatches" id="swatches"></div>
+    <h3>Brightness (remembered)</h3>
+    <div class="row"><span>🌑</span><input id="level" type="range" min="0.05" max="1" step="0.01"><span id="levelV" class="val"></span></div>
+    <button style="width:100%;margin-top:12px" onclick="cmd({cmd:'lamp', pos:lampSel, clear:true})">Reset this lamp</button>
+  </div>
+  <section id="control">
+    <div class="status">Top view · tap a lamp to set its colour</div>
+    <div class="grid" id="mainBtns">
+      <button data-label="show" onclick="cmd({cmd:'resume'})">▶ Main show</button>
+      <button data-label="off" onclick="cmd({cmd:'stop'})">■ All off</button>
+    </div>
+    <h3>Intensity (all)</h3>
+    <div class="row"><span>🌑</span><input id="master" type="range" min="0" max="1" step="0.01"><span id="masterV" class="val"></span></div>
+    <h3>Smoothness (fade)</h3>
+    <div class="row"><span>sharp</span><input id="smooth" type="range" min="0" max="2" step="0.05"><span id="smoothV" class="val"></span></div>
     <h3>Speed</h3>
     <div class="row"><span>slow</span><input id="speed" type="range" min="0.06" max="0.8" step="0.02" value="0.3" style="direction:rtl"><span>fast</span></div>
-    <div class="grid">
-      <button onclick="play('whirl',{seconds_per_turn:sp()*12})">Whirlwind</button>
-      <button onclick="play('whirl',{seconds_per_turn:5,end_seconds_per_turn:0.8,turns:8})">Whirlwind ↑ faster</button>
-      <button onclick="play('comet',{step:sp()})">Smooth 1 by 1 ↻</button>
-      <button onclick="play('comet',{step:sp(),direction:-1})">Smooth 1 by 1 ↺</button>
-      <button onclick="play('circle',{step:sp()})">Circle ↻</button>
-      <button onclick="play('circle',{step:sp(),direction:-1})">Circle ↺</button>
-      <button onclick="play('circle_ramp',{start:0.6,end:0.08})">Accelerate</button>
-      <button onclick="play('circle_ramp',{start:0.08,end:0.6})">Decelerate</button>
-      <button onclick="play('all_then_off',{step:sp()})">All on → off 1 by 1</button>
-      <button onclick="play('fill',{step:sp()})">Fill / empty</button>
-      <button onclick="play('pulse',{})">Pulse</button>
-      <button onclick="play('wave',{step:Math.max(0.3,sp())})">Wave</button>
-      <button onclick="play('sparkle',{step:sp()})">Sparkle</button>
-      <button onclick="play('blink',{})">Blink</button>
-      <button onclick="play('all_on',{})">All on</button>
-      <button onclick="play('fade',{bri:0,seconds:3})">Fade out</button>
-    </div>
-    <label class="row" style="justify-content:center"><input type="checkbox" id="loop"> repeat pattern</label>
+    <h3>Presets</h3>
+    <div class="grid" id="presets"></div>
+    <label class="row" style="justify-content:center"><input type="checkbox" id="loop" checked> repeat preset</label>
   </section>
+
 
   <section id="bulbs" class="hidden">
     <div class="hint" id="msg">Add a new bulb: press <b>Pairing ON</b>, then switch the bulb on close to the Pi.</div>
@@ -109,7 +117,63 @@ async function cmd(c) {
   const j = await r.json();
   if (j.error) alert(j.error); else { S = j; render(); }
 }
-const play = (pattern, params) => cmd({cmd:'play', pattern, params, loop:$('loop').checked});
+const PRESETS = [
+  ['Whirlwind', 'whirl', () => ({seconds_per_turn: sp() * 12})],
+  ['Whirlwind ↑ faster', 'whirl', () => ({seconds_per_turn: 5, end_seconds_per_turn: 0.8, turns: 8})],
+  ['Smooth 1 by 1 ↻', 'comet', () => ({step: sp()})],
+  ['Smooth 1 by 1 ↺', 'comet', () => ({step: sp(), direction: -1})],
+  ['Circle ↻', 'circle', () => ({step: sp()})],
+  ['Circle ↺', 'circle', () => ({step: sp(), direction: -1})],
+  ['Accelerate', 'circle_ramp', () => ({start: 0.6, end: 0.08})],
+  ['Decelerate', 'circle_ramp', () => ({start: 0.08, end: 0.6})],
+  ['All on → off 1 by 1', 'all_then_off', () => ({step: sp()})],
+  ['Fill / empty', 'fill', () => ({step: sp()})],
+  ['Pulse', 'pulse', () => ({period: sp() * 12})],
+  ['Wave', 'wave', () => ({step: Math.max(0.3, sp())})],
+  ['Sparkle', 'sparkle', () => ({step: sp()})],
+  ['Blink', 'blink', () => ({})],
+  ['All on', 'all_on', () => ({})],
+  ['Fade out', 'fade', () => ({bri: 0, seconds: 3})],
+];
+$('presets').innerHTML = PRESETS.map((p, i) => `<button data-label="${p[0]}" onclick="playPreset(${i})">${p[0]}</button>`).join('');
+function playPreset(i) {
+  const [label, pattern, params] = PRESETS[i];
+  return cmd({cmd:'play', pattern, params: params(), loop: $('loop').checked, label});
+}
+// speed change: restart the active preset with the new speed
+$('speed').addEventListener('change', () => {
+  const i = PRESETS.findIndex(p => p[0] === S.label);
+  if (i >= 0) playPreset(i);
+});
+
+// sliders: send while dragging (throttled) and on release
+function slider(id, send) {
+  let t = 0;
+  const go = () => { t = 0; send(+$(id).value); };
+  $(id).addEventListener('input', () => { if (!t) t = setTimeout(go, 250); });
+  $(id).addEventListener('change', go);
+}
+slider('master', v => cmd({cmd:'master', value:v}));
+slider('smooth', v => cmd({cmd:'smooth', value:v}));
+slider('level', v => cmd({cmd:'lamp', pos:lampSel, level:v}));
+const busy = id => document.activeElement === $(id);
+
+// lamp panel
+let lampSel = null;
+const COLOURS = ['#ffc58f', '#ffffff', '#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00c7be', '#007aff', '#5856d6', '#af52de', '#ff2d55'];
+function openLamp(pos) { lampSel = pos; $('lampPanel').classList.remove('hidden'); render(); }
+function closeLamp() { lampSel = null; $('lampPanel').classList.add('hidden'); render(); }
+function renderLamp() {
+  const l = S.lights.find(x => x.pos === lampSel);
+  if (!l) return closeLamp();
+  $('lpTitle').textContent = `Lamp ${l.pos} · ${l.name || 'not mapped'}`;
+  const c = (l.lamp_color || '').toLowerCase();
+  const sw = COLOURS.map(k => `<button style="background:${k}" class="${k === c ? 'sel' : ''}" onclick="cmd({cmd:'lamp',pos:${l.pos},color:'${k}'})"></button>`).join('')
+    + `<label class="${c && !COLOURS.includes(c) ? 'sel' : ''}"><input type="color" value="${c || '#ffc58f'}" onchange="cmd({cmd:'lamp',pos:${l.pos},color:this.value})"></label>`;
+  if ($('swatches').dataset.k !== sw) { $('swatches').innerHTML = sw; $('swatches').dataset.k = sw; }
+  if (!busy('level')) $('level').value = l.level;
+  $('levelV').textContent = Math.round(l.level * 100) + '%';
+}
 
 function tab(v) {
   view = v;
@@ -118,6 +182,7 @@ function tab(v) {
     $('tab' + t[0].toUpperCase() + t.slice(1)).classList.toggle('active', v === t);
   }
   $('top').classList.toggle('hidden', v === 'bulbs');
+  if (v !== 'control') closeLamp();
   if (v === 'map') {
     draft = S.lights.filter(l => l.name).map(l => ({name:l.name, x:l.x, y:l.y}));
     selected = null;
@@ -138,7 +203,7 @@ function svgClick(e) {
 }
 function lampClick(i, e) {
   e.stopPropagation();
-  if (view === 'control') return cmd({cmd:'set', pos:S.lights[i].pos, on:'toggle'});
+  if (view === 'control') return openLamp(S.lights[i].pos);
   pickBulb(draft[i].name);   // tap a placed lamp: flash it again / move it
 }
 function pickBulb(name) { selected = name; cmd({cmd:'identify', name}); render(); }
@@ -195,6 +260,14 @@ function renderBulbs() {
 function render() {
   if (!S) return;
   if (view === 'bulbs') renderBulbs();
+  if (view === 'control') {
+    document.querySelectorAll('[data-label]').forEach(b => b.classList.toggle('on', b.dataset.label === S.label));
+    if (!busy('master')) $('master').value = S.master;
+    if (!busy('smooth')) $('smooth').value = S.smooth;
+    $('masterV').textContent = Math.round(S.master * 100) + '%';
+    $('smoothV').textContent = S.smooth.toFixed(1) + 's';
+    if (lampSel) renderLamp();
+  }
   $('status').innerHTML = `mode <b>${S.mode}</b>${S.current ? ' · <b>' + S.current + '</b>' : ''} · zigbee <b>${S.mqtt}</b>`;
   const g = [];
   g.push(`<circle r="${R}" fill="#151518" stroke="#2a2a30"/>`);
@@ -212,9 +285,9 @@ function render() {
     const x = l.x * R, y = l.y * R;
     let fill = '#2a2a2e', txt = '#999';
     if (view === 'map') { fill = l.name === selected ? '#ffb347' : '#6a6'; txt = '#000'; }
-    else if (l.on) { fill = l.color || `rgba(255,200,120,${0.3 + 0.7 * l.bri / 254})`; txt = '#000'; }
+    else if (l.on) { fill = l.color || '#ffc58f'; txt = '#000'; }
     g.push(`<g class="lamp" onclick="lampClick(${i}, event)">
-      <circle cx="${x}" cy="${y}" r="10" fill="${fill}" stroke="#555"/>
+      <circle cx="${x}" cy="${y}" r="10" fill="${fill}" fill-opacity="${view === 'control' && l.on ? 0.35 + 0.65 * l.bri / 254 : 1}" stroke="${view === 'control' && l.pos === lampSel ? '#fff' : '#555'}" stroke-width="${view === 'control' && l.pos === lampSel ? 2 : 1}"/>
       <text x="${x}" y="${y}" font-size="8" fill="${txt}">${view === 'map' ? '' : l.pos}</text>
       <text x="${x}" y="${y + 16}" font-size="5.5" fill="#777">${(l.name || '').replace('bulb_', '')}</text></g>`);
   });

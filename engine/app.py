@@ -20,24 +20,40 @@ log = logging.getLogger("engine")
 # ---------------------------------------------------------------- lights
 
 class Rig:
-    """Desired state of the lights, by position 1..n. Sends only changes."""
+    """Lights by position 1..n. Patterns set the 'pattern state'; what is sent to a bulb
+    also uses the lamp's own colour/level, the master intensity and the smoothness."""
 
-    def __init__(self, n, out):
+    def __init__(self, n, out, look=None):
         self.n = n
         self.out = out  # out(pos, payload)
+        self.look = look or (lambda pos: (None, 1.0))  # per-lamp (colour, level 0..1)
+        self.master = 1.0  # intensity for all, 0..1
+        self.smooth = 0.0  # minimum fade time in seconds
         self.state = [dict(on=False, bri=254, color=None) for _ in range(n)]
+        self.sent = [None] * n
         self.angles = [i / n for i in range(n)]  # 0..1 clockwise from the top, from the map
 
     def set(self, pos, on=True, bri=254, color=None, transition=0.0, force=False):
         if not 1 <= pos <= self.n:
             return
         s = self.state[pos - 1]
-        bri = int(max(1, min(254, bri)))
-        new = dict(on=bool(on), bri=bri if on else s["bri"], color=(color or s["color"]) if on else s["color"])
-        if new == s and not force:
+        self.state[pos - 1] = dict(on=bool(on), bri=int(max(1, min(254, bri))) if on else s["bri"],
+                                   color=color if on else s["color"])
+        self.push(pos, transition, force)
+
+    def effective(self, pos):
+        s = self.state[pos - 1]
+        lamp_color, level = self.look(pos)
+        bri = int(max(1, min(254, s["bri"] * level * self.master)))
+        return s["on"] and level > 0 and self.master > 0, bri, s["color"] or lamp_color
+
+    def push(self, pos, transition=0.0, force=False):
+        on, bri, color = self.effective(pos)
+        key = (on, bri, color) if on else (False,)
+        if key == self.sent[pos - 1] and not force:
             return
-        self.state[pos - 1] = new
-        payload = {"state": "ON" if on else "OFF", "transition": transition}
+        self.sent[pos - 1] = key
+        payload = {"state": "ON" if on else "OFF", "transition": round(max(transition, self.smooth), 2)}
         if on:
             payload["brightness"] = bri
             if color:
@@ -54,8 +70,12 @@ class Rig:
 
     def resync(self, pos=None):
         for p in ([pos] if pos else range(1, self.n + 1)):
-            s = self.state[p - 1]
-            self.set(p, s["on"], bri=s["bri"], color=s["color"], force=True)
+            self.push(p, force=True)
+
+    def refresh(self, transition=0.4):
+        """Re-send lamps whose result changed (after a master / lamp colour change)."""
+        for p in range(1, self.n + 1):
+            self.push(p, transition)
 
     async def sleep(self, seconds):
         await asyncio.sleep(max(0.0, float(seconds)))
@@ -70,9 +90,17 @@ class Engine:
         self.base = settings["mqtt"].get("base", "zigbee2mqtt")
         self.map_file = ROOT / "data" / "map.json"
         self.show_file = ROOT / settings.get("show", "shows/main.yaml")
+        self.looks_file = ROOT / "data" / "looks.json"
+        try:
+            self.looks = json.loads(self.looks_file.read_text())
+        except Exception:
+            self.looks = {}
+        self.looks.setdefault("master", 1.0)
+        self.looks.setdefault("smooth", 0.4)
+        self.looks.setdefault("lamps", {})
+        self.label = "show"  # which preset button is active
         self.lamps = self.load_map()   # [{name, x, y}] in position order
-        self.rig = Rig(max(1, len(self.lamps)), self.send_pos)
-        self.rig.angles = [l["angle"] for l in self.lamps]
+        self.make_rig()
         self.devices = []  # bulb friendly names from Zigbee2MQTT
         self.zdevices = []  # every paired device (for the Bulbs tab)
         self.join_until = 0.0  # permit join end (unix time)
@@ -115,8 +143,26 @@ class Engine:
         self.lamps = self.order(lamps)
         self.map_file.parent.mkdir(exist_ok=True)
         self.map_file.write_text(json.dumps({"lamps": self.lamps}, indent=2))
-        self.rig = Rig(max(1, len(self.lamps)), self.send_pos)
-        self.rig.angles = [l["angle"] for l in self.lamps]
+        self.make_rig()
+
+    def make_rig(self):
+        self.rig = Rig(max(1, len(self.lamps)), self.send_pos, self.lamp_look)
+        self.rig.angles = [l["angle"] for l in self.lamps] or [0.0]
+        self.rig.master = self.looks["master"]
+        self.rig.smooth = self.looks["smooth"]
+
+    def lamp_key(self, pos):
+        """Lamp settings are stored by bulb name (or position if not mapped yet)."""
+        name = self.lamps[pos - 1]["name"] if pos <= len(self.lamps) else None
+        return name or f"pos{pos}"
+
+    def lamp_look(self, pos):
+        cfg = self.looks["lamps"].get(self.lamp_key(pos), {})
+        return cfg.get("color"), cfg.get("level", 1.0)
+
+    def save_looks(self):
+        self.looks_file.parent.mkdir(exist_ok=True)
+        self.looks_file.write_text(json.dumps(self.looks, indent=2))
 
     # -- output
     def send_pos(self, pos, payload):
@@ -223,6 +269,7 @@ class Engine:
     def start_show(self):
         self.stop_task()
         self.mode = "show"
+        self.label = "show"
         self.task = asyncio.create_task(self.run_show())
 
     async def run_show(self):
@@ -292,11 +339,13 @@ class Engine:
             self.stop_task()
             self.mode = "manual"
             self.current = name
+            self.label = c.get("label") or name
             self.task = asyncio.create_task(self.run_manual(fn, params, bool(c.get("loop"))))
         elif cmd == "set":
             self.stop_task()
             self.mode = "manual"
             self.current = None
+            self.label = None
             pos = c.get("pos", "all")
             targets = range(1, self.rig.n + 1) if pos == "all" else ([pos] if isinstance(pos, int) else pos)
             for p in targets:
@@ -312,6 +361,7 @@ class Engine:
             self.stop_task()
             self.mode = "manual"
             self.current = None
+            self.label = "off"
             self.rig.all(False, transition=c.get("transition", 0.5))
         elif cmd == "resume":
             self.start_show()
@@ -328,6 +378,29 @@ class Engine:
                     self.send(name, {"state": "OFF", "transition": 0})
             else:
                 self.start_show()
+        elif cmd == "master":
+            self.looks["master"] = self.rig.master = max(0.0, min(1.0, float(c.get("value", 1))))
+            self.save_looks()
+            self.rig.refresh()
+        elif cmd == "smooth":
+            self.looks["smooth"] = self.rig.smooth = max(0.0, min(3.0, float(c.get("value", 0))))
+            self.save_looks()
+        elif cmd == "lamp":
+            # remember a lamp's own colour / brightness level (by bulb name)
+            name = c.get("name")
+            if not name and c.get("pos") and 1 <= int(c["pos"]) <= len(self.lamps):
+                name = self.lamp_key(int(c["pos"]))
+            if not name:
+                return {"error": "which lamp?"}
+            cfg = self.looks["lamps"].setdefault(name, {})
+            if "color" in c:
+                cfg["color"] = c["color"] or None
+            if "level" in c:
+                cfg["level"] = max(0.0, min(1.0, float(c["level"])))
+            if c.get("clear"):
+                self.looks["lamps"].pop(name, None)
+            self.save_looks()
+            self.rig.refresh()
         elif cmd == "permit_join":
             t = 254 if c.get("on", True) else 0
             self.request("permit_join", {"time": t})
@@ -339,6 +412,9 @@ class Engine:
             if not new:
                 return {"error": "empty name"}
             self.request("device/rename", {"from": old, "to": new, "homeassistant_rename": False})
+            if old in self.looks["lamps"]:  # keep remembered colour
+                self.looks["lamps"][new] = self.looks["lamps"].pop(old)
+                self.save_looks()
             changed = False
             for l in self.lamps:  # keep the map in sync
                 if l["name"] == old:
@@ -378,12 +454,21 @@ class Engine:
             await asyncio.sleep(0.4)
         self.send(name, {"state": "ON", "brightness": 254, "transition": 0})
 
+    def light_info(self, pos):
+        on, bri, color = self.rig.effective(pos)
+        lamp_color, level = self.lamp_look(pos)
+        return dict(pos=pos, **self.lamps[pos - 1], on=on, bri=bri, color=color,
+                    lamp_color=lamp_color, level=level)
+
     def state(self):
         return {
             "mode": self.mode,
             "current": self.current,
             "mqtt": "dry-run" if self.dry else ("connected" if self.connected else "disconnected"),
-            "lights": [dict(pos=i + 1, **self.lamps[i], **self.rig.state[i]) for i in range(min(self.rig.n, len(self.lamps)))],
+            "lights": [self.light_info(i + 1) for i in range(min(self.rig.n, len(self.lamps)))],
+            "label": self.label,
+            "master": self.looks["master"],
+            "smooth": self.looks["smooth"],
             "devices": self.devices,
             "zdevices": self.zdevices,
             "join_left": max(0, int(self.join_until - time.time())),
