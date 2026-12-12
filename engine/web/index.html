@@ -180,6 +180,7 @@ let lampSel = null;
 function openLamp(pos) { if (!lampSel) cmd({cmd:'edit', active:true}); lampSel = pos; $('lampPanel').classList.remove('hidden'); render(); }
 // ---- colour wheel (hue = angle, saturation = distance from centre)
 let dragging = false, activeH = 'color';
+const G = 2.6;  // >1 = more room for soft, pale colours around white
 function hsv2rgb(h, s, v) {
   const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
   return [f(5), f(3), f(1)].map(x => Math.round(x * 255));
@@ -199,13 +200,13 @@ const rgb2hex = c => '#' + c.map(x => x.toString(16).padStart(2, '0')).join('');
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
     const dx = x - R, dy = y - R, r = Math.hypot(dx, dy) / R, i = (y * W + x) * 4;
     if (r > 1) continue;
-    const [cr, cg, cb] = hsv2rgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, r, 1);
+    const [cr, cg, cb] = hsv2rgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, r ** G, 1);
     img.data.set([cr, cg, cb, 255], i);
   }
   ctx.putImageData(img, 0, 0);
 })();
 function placeHandle(id, hex) {
-  const [h, s] = rgb2hsv(hex2rgb(hex)), a = h * Math.PI / 180;
+  const [h, s0] = rgb2hsv(hex2rgb(hex)), a = h * Math.PI / 180, s = s0 ** (1 / G);
   $(id).style.left = (50 + 50 * s * Math.cos(a)) + '%';
   $(id).style.top = (50 + 50 * s * Math.sin(a)) + '%';
   $(id).style.background = hex;
@@ -215,7 +216,7 @@ function wheelColor(e) {
   let dx = (e.clientX - r.left) / r.width * 2 - 1, dy = (e.clientY - r.top) / r.height * 2 - 1;
   const d = Math.hypot(dx, dy);
   if (d > 1) { dx /= d; dy /= d; }
-  return rgb2hex(hsv2rgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, Math.min(1, d), 1));
+  return rgb2hex(hsv2rgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, Math.min(1, d) ** G, 1));
 }
 let sendT = 0, pending = null;
 function sendColor(field, hex, now) {
@@ -252,7 +253,7 @@ function toggle2(on) {
   if (!on) { activeH = 'color'; return cmd({cmd:'lamp', pos:lampSel, color2:null}); }
   const [h, s] = rgb2hsv(hex2rgb(l.lamp_color || '#ff3b30'));   // start with the opposite colour
   activeH = 'color2';
-  cmd({cmd:'lamp', pos:lampSel, color2: rgb2hex(hsv2rgb((h + 180) % 360, Math.max(s, 0.7), 1))});
+  cmd({cmd:'lamp', pos:lampSel, color2: rgb2hex(hsv2rgb((h + 180) % 360, Math.max(s, 0.15), 1))});
 }
 
 function closeLamp() { if (lampSel) cmd({cmd:'edit', active:false}); lampSel = null; $('lampPanel').classList.add('hidden'); render(); }
