@@ -26,6 +26,7 @@ class Rig:
         self.n = n
         self.out = out  # out(pos, payload)
         self.state = [dict(on=False, bri=254, color=None) for _ in range(n)]
+        self.angles = [i / n for i in range(n)]  # 0..1 clockwise from the top, from the map
 
     def set(self, pos, on=True, bri=254, color=None, transition=0.0, force=False):
         if not 1 <= pos <= self.n:
@@ -69,8 +70,9 @@ class Engine:
         self.base = settings["mqtt"].get("base", "zigbee2mqtt")
         self.map_file = ROOT / "data" / "map.json"
         self.show_file = ROOT / settings.get("show", "shows/main.yaml")
-        self.positions = self.load_map()
-        self.rig = Rig(settings.get("lights", 8), self.send_pos)
+        self.lamps = self.load_map()   # [{name, x, y}] in position order
+        self.rig = Rig(max(1, len(self.lamps)), self.send_pos)
+        self.rig.angles = [l["angle"] for l in self.lamps]
         self.devices = []  # bulb friendly names from Zigbee2MQTT
         self.queue = asyncio.Queue()
         self.connected = False
@@ -80,23 +82,41 @@ class Engine:
         self.last_cmd = 0.0
 
     # -- map
-    def load_map(self):
-        n = self.s.get("lights", 8)
-        try:
-            pos = json.loads(self.map_file.read_text())["positions"]
-        except Exception:
-            pos = []
-        return (pos + [None] * n)[:n]
+    @staticmethod
+    def order(lamps):
+        """Sort lamps clockwise from the top (12 o'clock) and add angle 0..1."""
+        import math
+        out = []
+        for l in lamps:
+            if l.get("name"):
+                ang = (math.atan2(l["x"], -l["y"]) / (2 * math.pi)) % 1.0
+                out.append(dict(name=l["name"], x=round(l["x"], 3), y=round(l["y"], 3), angle=round(ang, 4)))
+        return sorted(out, key=lambda l: l["angle"])
 
-    def save_map(self, positions):
-        n = self.rig.n
-        self.positions = (list(positions) + [None] * n)[:n]
+    def load_map(self):
+        import math
+        try:
+            data = json.loads(self.map_file.read_text())
+        except Exception:
+            data = {}
+        if "lamps" in data:
+            return self.order(data["lamps"])
+        # old format / no map: placeholders evenly around a circle
+        names = data.get("positions") or [None] * self.s.get("lights", 8)
+        n = len(names)
+        return [dict(name=nm, x=round(0.8 * math.sin(2 * math.pi * i / n), 3), y=round(-0.8 * math.cos(2 * math.pi * i / n), 3),
+                     angle=i / n) for i, nm in enumerate(names)]
+
+    def save_map(self, lamps):
+        self.lamps = self.order(lamps)
         self.map_file.parent.mkdir(exist_ok=True)
-        self.map_file.write_text(json.dumps({"positions": self.positions}, indent=2))
+        self.map_file.write_text(json.dumps({"lamps": self.lamps}, indent=2))
+        self.rig = Rig(max(1, len(self.lamps)), self.send_pos)
+        self.rig.angles = [l["angle"] for l in self.lamps]
 
     # -- output
     def send_pos(self, pos, payload):
-        name = self.positions[pos - 1]
+        name = self.lamps[pos - 1]["name"] if pos <= len(self.lamps) else None
         if name:
             self.send(name, payload)
 
@@ -149,8 +169,9 @@ class Engine:
         elif topic.endswith("/bridge/event") and data.get("type") == "device_announce":
             # a bulb came back after losing power: send it its current state
             name = data.get("data", {}).get("friendly_name")
-            if name in self.positions:
-                self.rig.resync(self.positions.index(name) + 1)
+            names = [l["name"] for l in self.lamps]
+            if name in names:
+                self.rig.resync(names.index(name) + 1)
 
     # -- playing
     def stop_task(self):
@@ -269,7 +290,8 @@ class Engine:
         elif cmd == "identify":
             asyncio.create_task(self.identify(c["name"]))
         elif cmd == "save_map":
-            self.save_map(c.get("positions", []))
+            self.save_map(c.get("lamps", []))
+            self.start_show()
         elif cmd not in (None, "status"):
             return {"error": f"unknown command {cmd}"}
         return self.state()
@@ -287,7 +309,7 @@ class Engine:
             "mode": self.mode,
             "current": self.current,
             "mqtt": "dry-run" if self.dry else ("connected" if self.connected else "disconnected"),
-            "lights": [dict(pos=i + 1, name=self.positions[i], **self.rig.state[i]) for i in range(self.rig.n)],
+            "lights": [dict(pos=i + 1, **self.lamps[i], **self.rig.state[i]) for i in range(min(self.rig.n, len(self.lamps)))],
             "devices": self.devices,
             "patterns": {k: (inspect.getdoc(f) or "", str(inspect.signature(f)).replace("(rig, ", "(").replace("(rig)", "()"))
                          for k, f in patterns.PATTERNS.items()},
@@ -331,7 +353,7 @@ async def main():
 
     engine = Engine(settings, dry_run=args.dry_run)
     if args.dry_run:
-        engine.devices = [f"bulb_{c}" for c in "ABCDEFGH"[: engine.rig.n]]
+        engine.devices = [f"bulb_{c}" for c in "ABCDEFGHIJKL"]
     else:
         asyncio.create_task(engine.mqtt_loop())
     asyncio.create_task(engine.watchdog())

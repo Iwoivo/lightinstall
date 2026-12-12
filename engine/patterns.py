@@ -6,6 +6,7 @@ Positions are 1..rig.n going around the column (set by the mapping page).
 rig.set(pos, on=True, bri=254, color=None, transition=0)   one light
 rig.all(on=True, bri=254, color=None, transition=0)        all lights
 rig.frame([(on, bri), ...], color=None, transition=0)       all lights at once
+rig.angles[p-1]  where light p hangs: 0..1 clockwise from the top (real spacing from the map)
 await rig.sleep(seconds)
 
 To add a pattern: write a function below with @pattern, then run `lights reload`.
@@ -149,3 +150,39 @@ async def sparkle(rig, count=20, step=0.2, bri=254, color=None):
         rig.set(p, True, bri=bri, color=color)
         await rig.sleep(step)
         rig.set(p, False)
+
+
+@pattern
+async def comet(rig, step=0.3, laps=2, direction=1, tail=3, bri=254, color=None):
+    """Smooth 'one after another': a bright head with a fading tail runs around.
+    Lights fade in/out softly (transition = step)."""
+    n = rig.n
+    for i in range(int(laps * n)):
+        head = (i * direction) % n
+        frame = [(False, 1)] * n
+        for k in range(tail + 1):
+            frame[(head - k * direction) % n] = (True, int(bri * (1 - k / (tail + 1))))
+        rig.frame(frame, color=color, transition=step)
+        await rig.sleep(step)
+
+
+@pattern
+async def whirl(rig, seconds_per_turn=3.0, turns=3, end_seconds_per_turn=None, direction=1,
+                width=0.15, bri=254, color=None, tick=0.2):
+    """Whirlwind: a beam sweeps around the tree using the REAL angle of each lamp.
+    Speed can change: seconds_per_turn -> end_seconds_per_turn (e.g. 3 -> 0.8 = speeds up).
+    width = beam size (0.15 = 15% of the circle)."""
+    end = end_seconds_per_turn or seconds_per_turn
+    pos, t_turns = 0.0, 0.0
+    while t_turns < turns:
+        spt = seconds_per_turn + (end - seconds_per_turn) * (t_turns / turns)
+        frame = []
+        for a in rig.angles:
+            d = abs((a - pos + 0.5) % 1.0 - 0.5)
+            level = max(0.0, 1 - d / width)
+            level = round(level * 4) / 4          # 5 levels -> less Zigbee traffic
+            frame.append((level > 0, int(bri * level) or 1))
+        rig.frame(frame, color=color, transition=tick)
+        await rig.sleep(tick)
+        pos = (pos + direction * tick / spt) % 1.0
+        t_turns += tick / spt

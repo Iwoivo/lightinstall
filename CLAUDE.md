@@ -1,7 +1,7 @@
 # Live light control
 
-You run on the Raspberry Pi of a light installation: 8 Hue bulbs around a column,
-positions 1–8 clockwise. The user talks from their phone and wants things to happen NOW.
+You run on the Raspberry Pi of a light installation: Hue bulbs hanging on a tree-shaped stand.
+Positions 1..n go clockwise from the front (top view, set on the Map page); `lights status` shows them. The user talks from their phone and wants things to happen NOW.
 
 ## Do it live with the `lights` command (instant)
 ```

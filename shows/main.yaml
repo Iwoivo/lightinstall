@@ -14,6 +14,13 @@ steps:
     end: 0.5
     laps: 4
     direction: -1
+  - pattern: whirl           # whirlwind, speeds up
+    seconds_per_turn: 4
+    end_seconds_per_turn: 0.8
+    turns: 8
+  - pattern: comet           # smooth one after another
+    step: 0.35
+    laps: 2
   - pattern: all_then_off    # all on, then off one by one
     step: 0.4
     hold: 2
