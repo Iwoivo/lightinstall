@@ -1,46 +1,7 @@
-# Main choreography. Runs top to bottom, then loops forever.
-# Each step: a pattern name + its settings. List patterns with: lights patterns
+# Main show: all lamps steadily on, in their own colours (set per lamp on the Control page).
+# The old choreography is kept in shows/choreography.yaml.
 loop: true
 steps:
-  - pattern: circle          # slow circle
-    step: 0.5
-    laps: 2
-  - pattern: circle_ramp     # accelerate
-    start: 0.5
-    end: 0.08
-    laps: 5
-  - pattern: circle_ramp     # decelerate, other direction
-    start: 0.08
-    end: 0.5
-    laps: 4
-    direction: -1
-  - pattern: whirl           # whirlwind, speeds up
-    seconds_per_turn: 4
-    end_seconds_per_turn: 0.8
-    turns: 8
-  - pattern: comet           # smooth one after another
-    step: 0.35
-    laps: 2
-  - pattern: all_then_off    # all on, then off one by one
-    step: 0.4
-    hold: 2
-  - pattern: wait
-    seconds: 1
-  - pattern: fill
-    step: 0.25
-    direction: -1
-  - pattern: pulse
-    cycles: 3
-    period: 4
-  - pattern: drift           # one lamp at a time slowly fades out
-    fade: 3
-    hold: 2
-    cycles: 8
-  - pattern: wave
-    step: 0.5
-    laps: 2
-  - pattern: fade
-    bri: 0
-    seconds: 3
-  - pattern: wait
-    seconds: 2
+  - pattern: all_on
+    transition: 1.5
+    hold: 60
