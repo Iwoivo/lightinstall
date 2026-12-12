@@ -232,3 +232,31 @@ async def christmas(rig, step=1.2, fade=1.5, cycles=60, bri=254, low=50,
     if dimmed:
         rig.set(dimmed, True, bri=bri, color=cur[dimmed - 1], transition=fade)
         await rig.sleep(fade)
+
+
+@pattern
+async def fire(rig, step=0.15, cycles=400, low=60, high=254,
+               colors=("k2000", "#ff7a1a", "#ff9a2e", "#ffb347")):
+    """Stove / fireplace: warm lamps flicker irregularly like flames."""
+    import random
+    for p in range(1, rig.n + 1):
+        rig.set(p, True, bri=random.randint(low, high), color=random.choice(colors), transition=0.5)
+    for _ in range(int(cycles)):
+        for p in random.sample(range(1, rig.n + 1), k=min(rig.n, random.randint(1, 3))):
+            t = random.uniform(0.1, 0.5)
+            rig.set(p, True, bri=random.randint(low, high), color=random.choice(colors), transition=t)
+        await rig.sleep(step * random.uniform(0.6, 1.6))
+
+
+@pattern
+async def strobe(rig, flashes=30, on_time=0.08, off_time=0.12, bri=254, color=None):
+    """Fast hard flashes of all lamps (ignores the smoothness setting)."""
+    smooth, rig.smooth = rig.smooth, 0.0
+    try:
+        for _ in range(int(flashes)):
+            rig.all(True, bri=bri, color=color)
+            await rig.sleep(on_time)
+            rig.all(False)
+            await rig.sleep(off_time)
+    finally:
+        rig.smooth = smooth
