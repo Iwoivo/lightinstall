@@ -36,11 +36,14 @@
   button.new { background:#2d4a2d; border-color:#4a7a4a; }
   .val { width:38px; text-align:right; color:var(--dim); font-size:13px; }
   .sheet { background:#1c1c21; border:1px solid var(--line); border-radius:14px; padding:12px 14px 14px; margin:8px 0; }
-  .swatches { display:flex; flex-wrap:wrap; gap:10px; }
-  .swatches button, .swatches label { width:38px; height:38px; border-radius:50%; padding:0; border:2px solid #333; }
-  .swatches .sel { border-color:#fff; box-shadow:0 0 0 2px var(--accent); }
-  .swatches label { display:flex; align-items:center; justify-content:center; background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red); position:relative; }
-  .swatches input { opacity:0; position:absolute; inset:0; }
+  .wheel { position:relative; width:min(78vw, 280px); aspect-ratio:1; margin:6px auto 10px; touch-action:none; }
+  .wheel canvas { width:100%; height:100%; border-radius:50%; display:block; }
+  .hdl { position:absolute; width:34px; height:34px; margin:-17px 0 0 -17px; border-radius:50%; border:3px solid #fff;
+         box-shadow:0 2px 8px #000c; display:flex; align-items:center; justify-content:center; font-weight:700;
+         font-size:13px; color:#000; pointer-events:none; }
+  .hdl.active { border-color:var(--accent); width:40px; height:40px; margin:-20px 0 0 -20px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; }
+  .chips button { padding:8px 12px; font-size:14px; }
   .hint { background:var(--panel); border-radius:10px; padding:10px; font-size:14px; margin-top:8px; }
 </style>
 </head>
@@ -60,10 +63,14 @@
       <button onclick="cmd({cmd:'set', pos:lampSel, on:true})">On</button>
       <button onclick="cmd({cmd:'set', pos:lampSel, on:false})">Off</button>
     </div>
-    <h3>Colour 1</h3>
-    <div class="swatches" id="swatches"></div>
-    <h3>Colour 2 (fades 1 ↔ 2)</h3>
-    <div class="swatches" id="swatches2"></div>
+    <h3>Colour · drag ① and ②</h3>
+    <div id="wheel" class="wheel"><canvas id="wheelC" width="480" height="480"></canvas>
+      <div class="hdl" id="h2">2</div><div class="hdl" id="h1">1</div></div>
+    <div class="chips">
+      <button onclick="setActive('#ffc58f')">Warm white</button>
+      <button onclick="setActive('#ffffff')">White</button>
+      <label><input type="checkbox" id="use2" onchange="toggle2(this.checked)"> fade to colour ②</label>
+    </div>
     <h3>Brightness (remembered)</h3>
     <div class="row"><span>🌑</span><input id="level" type="range" min="0.05" max="1" step="0.01"><span id="levelV" class="val"></span></div>
     <div class="grid">
@@ -169,22 +176,98 @@ const busy = id => document.activeElement === $(id);
 
 // lamp panel
 let lampSel = null;
-const COLOURS = ['#ffc58f', '#ffffff', '#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00c7be', '#007aff', '#5856d6', '#af52de', '#ff2d55'];
 function openLamp(pos) { lampSel = pos; $('lampPanel').classList.remove('hidden'); render(); }
+// ---- colour wheel (hue = angle, saturation = distance from centre)
+let dragging = false, activeH = 'color';
+function hsv2rgb(h, s, v) {
+  const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return [f(5), f(3), f(1)].map(x => Math.round(x * 255));
+}
+function rgb2hsv([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, mx ? d / mx : 0, mx];
+}
+const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgb2hex = c => '#' + c.map(x => x.toString(16).padStart(2, '0')).join('');
+(function drawWheel() {
+  const cv = $('wheelC'), ctx = cv.getContext('2d'), W = cv.width, R = W / 2;
+  const img = ctx.createImageData(W, W);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const dx = x - R, dy = y - R, r = Math.hypot(dx, dy) / R, i = (y * W + x) * 4;
+    if (r > 1) continue;
+    const [cr, cg, cb] = hsv2rgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, r, 1);
+    img.data.set([cr, cg, cb, 255], i);
+  }
+  ctx.putImageData(img, 0, 0);
+})();
+function placeHandle(id, hex) {
+  const [h, s] = rgb2hsv(hex2rgb(hex)), a = h * Math.PI / 180;
+  $(id).style.left = (50 + 50 * s * Math.cos(a)) + '%';
+  $(id).style.top = (50 + 50 * s * Math.sin(a)) + '%';
+  $(id).style.background = hex;
+}
+function wheelColor(e) {
+  const r = $('wheel').getBoundingClientRect();
+  let dx = (e.clientX - r.left) / r.width * 2 - 1, dy = (e.clientY - r.top) / r.height * 2 - 1;
+  const d = Math.hypot(dx, dy);
+  if (d > 1) { dx /= d; dy /= d; }
+  return rgb2hex(hsv2rgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, Math.min(1, d), 1));
+}
+let sendT = 0, pending = null;
+function sendColor(field, hex, now) {
+  pending = {cmd:'lamp', pos:lampSel, [field]:hex};
+  const go = () => { sendT = 0; if (pending) { cmd(pending); pending = null; } };
+  if (now) { clearTimeout(sendT); go(); } else if (!sendT) sendT = setTimeout(go, 300);
+}
+function moveTo(e, final) {
+  const hex = wheelColor(e);
+  placeHandle(activeH === 'color' ? 'h1' : 'h2', hex);
+  sendColor(activeH, hex, final);
+}
+$('wheel').addEventListener('pointerdown', e => {
+  const l = S.lights.find(x => x.pos === lampSel);
+  if (l && l.color2) {  // pick the handle closest to the finger
+    const r = $('wheel').getBoundingClientRect();
+    const dist = id => Math.hypot(e.clientX - r.left - parseFloat($(id).style.left) / 100 * r.width,
+                                  e.clientY - r.top - parseFloat($(id).style.top) / 100 * r.height);
+    activeH = dist('h2') < dist('h1') ? 'color2' : 'color';
+  } else activeH = 'color';
+  $('h1').classList.toggle('active', activeH === 'color' && !!(l && l.color2));
+  $('h2').classList.toggle('active', activeH === 'color2');
+  dragging = true;
+  $('wheel').setPointerCapture(e.pointerId);
+  moveTo(e, false);
+});
+$('wheel').addEventListener('pointermove', e => { if (dragging) moveTo(e, false); });
+const endDrag = e => { if (dragging) { moveTo(e, true); dragging = false; } };
+$('wheel').addEventListener('pointerup', endDrag);
+$('wheel').addEventListener('pointercancel', () => { dragging = false; });
+function setActive(hex) { cmd({cmd:'lamp', pos:lampSel, [activeH]:hex}); }
+function toggle2(on) {
+  const l = S.lights.find(x => x.pos === lampSel);
+  if (!on) { activeH = 'color'; return cmd({cmd:'lamp', pos:lampSel, color2:null}); }
+  const [h, s] = rgb2hsv(hex2rgb(l.lamp_color || '#ff3b30'));   // start with the opposite colour
+  activeH = 'color2';
+  cmd({cmd:'lamp', pos:lampSel, color2: rgb2hex(hsv2rgb((h + 180) % 360, Math.max(s, 0.7), 1))});
+}
+
 function closeLamp() { lampSel = null; $('lampPanel').classList.add('hidden'); render(); }
 function renderLamp() {
   const l = S.lights.find(x => x.pos === lampSel);
   if (!l) return closeLamp();
   $('lpTitle').textContent = `Lamp ${l.pos} · ${l.name || 'not mapped'}`;
-  const c = (l.lamp_color || '').toLowerCase();
-  const sw = COLOURS.map(k => `<button style="background:${k}" class="${k === c ? 'sel' : ''}" onclick="cmd({cmd:'lamp',pos:${l.pos},color:'${k}'})"></button>`).join('')
-    + `<label class="${c && !COLOURS.includes(c) ? 'sel' : ''}"><input type="color" value="${c || '#ffc58f'}" onchange="cmd({cmd:'lamp',pos:${l.pos},color:this.value})"></label>`;
-  if ($('swatches').dataset.k !== sw) { $('swatches').innerHTML = sw; $('swatches').dataset.k = sw; }
-  const c2 = (l.color2 || '').toLowerCase();
-  const sw2 = `<button style="background:#111;color:#888;font-size:11px" class="${c2 ? '' : 'sel'}" onclick="cmd({cmd:'lamp',pos:${l.pos},color2:null})">none</button>`
-    + COLOURS.map(k => `<button style="background:${k}" class="${k === c2 ? 'sel' : ''}" onclick="cmd({cmd:'lamp',pos:${l.pos},color2:'${k}'})"></button>`).join('')
-    + `<label class="${c2 && !COLOURS.includes(c2) ? 'sel' : ''}"><input type="color" value="${c2 || '#007aff'}" onchange="cmd({cmd:'lamp',pos:${l.pos},color2:this.value})"></label>`;
-  if ($('swatches2').dataset.k !== sw2) { $('swatches2').innerHTML = sw2; $('swatches2').dataset.k = sw2; }
+  if (!dragging) {
+    placeHandle('h1', l.lamp_color || '#ffc58f');
+    $('h2').style.display = l.color2 ? '' : 'none';
+    if (l.color2) placeHandle('h2', l.color2);
+    $('use2').checked = !!l.color2;
+    if (!l.color2 && activeH === 'color2') activeH = 'color';
+    $('h1').classList.toggle('active', activeH === 'color' && !!l.color2);
+    $('h2').classList.toggle('active', activeH === 'color2');
+  }
   if (!busy('level')) $('level').value = l.level;
   $('levelV').textContent = Math.round(l.level * 100) + '%';
 }
