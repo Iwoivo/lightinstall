@@ -152,6 +152,7 @@ const PRESETS = [
   ['Fill / empty', 'fill', () => ({step: sp()})],
   ['Pulse', 'pulse', () => ({period: sp() * 12})],
   ['Wave', 'wave', () => ({step: Math.max(0.3, sp())})],
+  ['Wave deep', 'wave', () => ({step: Math.max(0.3, sp()), low: 5})],
   ['Sparkle', 'sparkle', () => ({step: sp()})],
   ['Blink', 'blink', () => ({})],
   ['All on', 'all_on', () => ({})],

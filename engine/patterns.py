@@ -118,8 +118,8 @@ async def fade(rig, bri=254, seconds=3.0, color=None):
 
 
 @pattern
-async def wave(rig, step=0.5, laps=2, direction=1, low=5, high=254, color=None):
-    """A soft brightness wave rotates around the column (smooth version of circle)."""
+async def wave(rig, step=0.5, laps=2, direction=1, low=110, high=254, color=None):
+    """A soft brightness wave rotates around the tree. low = dimmest lamp (1..254), lamps never go off."""
     n = rig.n
     for i in range(int(laps * n)):
         head = (i * direction) % n
