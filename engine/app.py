@@ -339,16 +339,56 @@ class Engine:
         self.current = None
 
     async def watchdog(self):
-        """Go back to the show if nobody sent a command for a while."""
-        minutes = self.s.get("auto_resume_minutes", 15)
+        """Leave temporary modes when forgotten; optional auto return to the show."""
+        minutes = self.s.get("auto_resume_minutes", 0)
         while True:
             await asyncio.sleep(10)
-            if self.mode != "show" and minutes and time.time() - self.last_cmd > minutes * 60:
+            idle = time.time() - self.last_cmd
+            if self.mode == "edit" and idle > 120:  # lamp panel left open: back to what was running
+                log.info("edit idle: back to previous")
+                self.command({"cmd": "edit", "active": False})
+            elif self.mode == "mapping" and idle > 600:  # map page left open
+                self.restore_scene()
+            elif self.mode != "show" and minutes and idle > minutes * 60:
                 log.info("auto resume show")
                 self.start_show()
 
     # -- commands (used by web page and `lights` CLI)
     def command(self, c):
+        res = self._command(c)
+        if c.get("cmd") in ("play", "set", "stop", "resume", "edit", "mapping", "save_map", "rename") and "error" not in res:
+            self.save_scene()
+        return res
+
+    # -- remember what is running, so a restart / power cut comes back to it
+    def save_scene(self):
+        if self.mode == "show":
+            scene = {"mode": "show"}
+        elif self.mode == "manual" and self.current and self.last_play:
+            scene = {"mode": "play", "play": self.last_play}
+        elif self.mode in ("mapping", "edit"):
+            return  # temporary: keep the scene from before
+        else:  # static lights (lamps switched by hand, all off, editing)
+            scene = {"mode": "static", "state": self.rig.state, "label": self.label}
+        f = ROOT / "data" / "scene.json"
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(json.dumps(scene))
+
+    def restore_scene(self):
+        try:
+            scene = json.loads((ROOT / "data" / "scene.json").read_text())
+        except Exception:
+            scene = {"mode": "show"}
+        if scene.get("mode") == "play":
+            self._command(scene["play"])
+        elif scene.get("mode") == "static" and len(scene.get("state", [])) == self.rig.n:
+            self.mode, self.label, self.current = "manual", scene.get("label"), None
+            self.rig.state = scene["state"]
+            self.rig.resync()
+        else:
+            self.start_show()
+
+    def _command(self, c):
         self.last_cmd = time.time()
         cmd = c.get("cmd")
         if cmd == "play":
@@ -408,7 +448,7 @@ class Engine:
                 mode, last = getattr(self, "before_edit", ("show", None))
                 if mode == "manual" and last:
                     self.rig.all(True, bri=254, transition=1.0)
-                    return self.command(last)
+                    return self._command(last)
                 self.start_show()
         elif cmd == "mapping":
             if c.get("active"):
@@ -590,7 +630,7 @@ async def main():
         asyncio.create_task(engine.mqtt_loop())
     asyncio.create_task(engine.watchdog())
     asyncio.create_task(engine.color_drift())
-    engine.start_show()
+    engine.restore_scene()
 
     w = settings.get("web", {})
     runner = web.AppRunner(make_app(engine), access_log=None)
