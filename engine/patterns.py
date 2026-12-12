@@ -249,14 +249,25 @@ async def fire(rig, step=0.15, cycles=400, low=60, high=254,
 
 
 @pattern
-async def strobe(rig, flashes=30, on_time=0.08, off_time=0.12, bri=254, color=None):
-    """Fast hard flashes of all lamps (ignores the smoothness setting)."""
+async def strobe(rig, flashes=30, on_time=0.1, off_time=0.15, bri=254, color=None):
+    """Fast hard flashes of all lamps. Uses one group message per flash (Zigbee-safe)."""
+    on = {"state": "ON", "brightness": bri, "transition": 0}
+    off = {"state": "OFF", "transition": 0}
+    if rig.group(off):
+        for _ in range(int(flashes)):
+            rig.group(on)
+            await rig.sleep(max(0.1, on_time))
+            rig.group(off)
+            await rig.sleep(max(0.15, off_time))
+        rig.assume(False)
+        return
+    # no group yet: slower per-lamp version
     smooth, rig.smooth = rig.smooth, 0.0
     try:
-        for _ in range(int(flashes)):
+        for _ in range(int(min(flashes, 10))):
             rig.all(True, bri=bri, color=color)
-            await rig.sleep(on_time)
+            await rig.sleep(max(0.4, on_time))
             rig.all(False)
-            await rig.sleep(off_time)
+            await rig.sleep(max(0.4, off_time))
     finally:
         rig.smooth = smooth

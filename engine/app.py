@@ -41,6 +41,37 @@ def mix(a, b, t):
     return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb))
 
 
+class Outbox:
+    """Messages waiting for Zigbee. A newer command for the same bulb replaces the waiting one,
+    and at most `rate` messages per second go out, so effects can never flood the network."""
+
+    def __init__(self, rate=25):
+        from collections import OrderedDict
+        self.pending = OrderedDict()
+        self.ev = asyncio.Event()
+        self.gap = 1.0 / rate
+        self.n = 0
+
+    def put_nowait(self, item):
+        topic, payload = item
+        if topic.endswith("/set"):
+            self.pending[topic] = payload  # same bulb: keep only the newest
+        else:
+            self.n += 1
+            self.pending[(topic, self.n)] = payload
+        self.ev.set()
+
+    async def get(self):
+        while not self.pending:
+            self.ev.clear()
+            await self.ev.wait()
+        key, payload = self.pending.popitem(last=False)
+        return (key[0] if isinstance(key, tuple) else key), payload
+
+    def clear(self):
+        self.pending.clear()
+
+
 class Rig:
     """Lights by position 1..n. Patterns set the 'pattern state'; what is sent to a bulb
     also uses the lamp's own colour/level, the master intensity and the smoothness."""
@@ -54,6 +85,7 @@ class Rig:
         self.state = [dict(on=False, bri=254, color=None) for _ in range(n)]
         self.sent = [None] * n
         self.angles = [i / n for i in range(n)]  # 0..1 clockwise from the top, from the map
+        self.group = lambda payload: False  # all bulbs in one message, if available
 
     def set(self, pos, on=True, bri=254, color=None, transition=0.0, force=False):
         if not 1 <= pos <= self.n:
@@ -92,6 +124,12 @@ class Rig:
     def frame(self, values, color=None, transition=0.0):
         for i, (on, bri) in enumerate(values[: self.n]):
             self.set(i + 1, on, bri=bri, color=color, transition=transition)
+
+    def assume(self, on):
+        """Lamps were switched together (group); record it without sending."""
+        for p in range(1, self.n + 1):
+            self.state[p - 1]["on"] = on
+            self.sent[p - 1] = None
 
     def resync(self, pos=None):
         for p in ([pos] if pos else range(1, self.n + 1)):
@@ -137,7 +175,8 @@ class Engine:
         self.join_until = 0.0  # permit join end (unix time)
         self.msg = ""  # last message for the Bulbs tab
         self.touchlink = []  # last touchlink scan result
-        self.queue = asyncio.Queue()
+        self.queue = Outbox(rate=25)
+        self.groups = {}
         self.connected = False
         self.mode = "show"  # show | manual | mapping
         self.current = None
@@ -174,12 +213,14 @@ class Engine:
         self.lamps = self.order(lamps)
         self.map_file.parent.mkdir(exist_ok=True)
         self.map_file.write_text(json.dumps({"lamps": self.lamps}, indent=2))
+        self.ensure_group()
         self.make_rig()
 
     def make_rig(self):
         self.rig = Rig(max(1, len(self.lamps)), self.send_pos, self.lamp_look)
         self.rig.angles = [l["angle"] for l in self.lamps] or [0.0]
         self.rig.master = self.looks["master"]
+        self.rig.group = self.group_send
         self.rig.smooth = self.looks["smooth"]
 
     def lamp_key(self, pos):
@@ -215,6 +256,31 @@ class Engine:
         if name:
             self.send(name, payload)
 
+    GROUP = "lights_all"
+
+    def ensure_group(self):
+        """Keep a Zigbee group with every mapped bulb: one message switches all (used by strobe)."""
+        if self.dry:
+            return
+        if self.GROUP not in self.groups:
+            if not getattr(self, "_group_asked", False):
+                self._group_asked = True
+                self.request("group/add", {"friendly_name": self.GROUP})
+            return
+        ieee = {d["name"]: d["ieee"] for d in self.zdevices}
+        for l in self.lamps:
+            addr = ieee.get(l["name"])
+            if addr and addr not in self.groups[self.GROUP]:
+                self.request("group/members/add", {"group": self.GROUP, "device": l["name"]})
+
+    def group_send(self, payload):
+        """Send to all bulbs at once if the group is ready; returns False if not."""
+        members = self.groups.get(self.GROUP) or set()
+        if self.dry or len(members) < len([l for l in self.lamps if l["name"]]):
+            return False
+        self.send(self.GROUP, payload)
+        return True
+
     def request(self, what, payload):
         """Zigbee2MQTT bridge request (pairing, rename, remove, touchlink)."""
         if self.dry:
@@ -241,6 +307,7 @@ class Engine:
                     await c.subscribe(f"{self.base}/bridge/devices")
                     await c.subscribe(f"{self.base}/bridge/event")
                     await c.subscribe(f"{self.base}/bridge/info")
+                    await c.subscribe(f"{self.base}/bridge/groups")
                     await c.subscribe(f"{self.base}/bridge/response/#")
                     self.rig.resync()
                     writer = asyncio.create_task(self.writer(c))
@@ -252,14 +319,14 @@ class Engine:
             except Exception as e:
                 log.warning("MQTT: %s, retrying", e)
             self.connected = False
-            while not self.queue.empty():
-                self.queue.get_nowait()
+            self.queue.clear()
             await asyncio.sleep(3)
 
     async def writer(self, c):
         while True:
             topic, payload = await self.queue.get()
             await c.publish(topic, payload)
+            await asyncio.sleep(self.queue.gap)
 
     def on_message(self, topic, payload):
         try:
@@ -280,6 +347,10 @@ class Engine:
             elif what == "device/remove":
                 self.msg = "Removed"
             return
+        if topic.endswith("/bridge/groups"):
+            self.groups = {g["friendly_name"]: {m.get("ieee_address") for m in g.get("members", [])} for g in data}
+            self.ensure_group()
+            return
         if topic.endswith("/bridge/info"):
             end = data.get("permit_join_end")
             self.join_until = end / 1000 if end else (time.time() + 1 if data.get("permit_join") else 0)
@@ -293,6 +364,7 @@ class Engine:
                      ready=bool(d.get("interview_completed")) and bool(d.get("definition")))
                 for d in data if d.get("type") != "Coordinator"
             ]
+            self.ensure_group()
             self.devices = sorted(
                 d["friendly_name"] for d in data
                 if d.get("type") != "Coordinator" and d.get("definition")
