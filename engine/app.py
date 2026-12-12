@@ -19,6 +19,13 @@ log = logging.getLogger("engine")
 
 # ---------------------------------------------------------------- lights
 
+def mix(a, b, t):
+    """Blend two #rrggbb colours, t = 0..1."""
+    ca = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+    cb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb))
+
+
 class Rig:
     """Lights by position 1..n. Patterns set the 'pattern state'; what is sent to a bulb
     also uses the lamp's own colour/level, the master intensity and the smoothness."""
@@ -98,6 +105,8 @@ class Engine:
         self.looks.setdefault("master", 1.0)
         self.looks.setdefault("smooth", 0.4)
         self.looks.setdefault("lamps", {})
+        self.looks.setdefault("color_period", 20.0)  # seconds for colour 1 -> 2 -> 1
+        self.looks.setdefault("color_spread", True)  # colours travel around the tree
         self.label = "show"  # which preset button is active
         self.lamps = self.load_map()   # [{name, x, y}] in position order
         self.make_rig()
@@ -158,7 +167,21 @@ class Engine:
 
     def lamp_look(self, pos):
         cfg = self.looks["lamps"].get(self.lamp_key(pos), {})
-        return cfg.get("color"), cfg.get("level", 1.0)
+        c1, c2 = cfg.get("color"), cfg.get("color2")
+        if c1 and c2:
+            import math
+            phase = time.time() / max(1.0, self.looks["color_period"])
+            if self.looks["color_spread"] and pos <= len(self.rig.angles):
+                phase += self.rig.angles[pos - 1]
+            c1 = mix(c1, c2, 0.5 - 0.5 * math.cos(2 * math.pi * phase))
+        return c1, cfg.get("level", 1.0)
+
+    async def color_drift(self):
+        """Lamps with two colours: send the in-between colour every 2 s; the bulb fades itself."""
+        while True:
+            await asyncio.sleep(2)
+            if any(c.get("color2") for c in self.looks["lamps"].values()):
+                self.rig.refresh(transition=2.0)
 
     def save_looks(self):
         self.looks_file.parent.mkdir(exist_ok=True)
@@ -382,6 +405,12 @@ class Engine:
             self.looks["master"] = self.rig.master = max(0.0, min(1.0, float(c.get("value", 1))))
             self.save_looks()
             self.rig.refresh()
+        elif cmd == "color_period":
+            self.looks["color_period"] = max(2.0, min(600.0, float(c.get("value", 20))))
+            self.save_looks()
+        elif cmd == "color_spread":
+            self.looks["color_spread"] = bool(c.get("value"))
+            self.save_looks()
         elif cmd == "smooth":
             self.looks["smooth"] = self.rig.smooth = max(0.0, min(3.0, float(c.get("value", 0))))
             self.save_looks()
@@ -393,8 +422,14 @@ class Engine:
             if not name:
                 return {"error": "which lamp?"}
             cfg = self.looks["lamps"].setdefault(name, {})
+            if c.get("all"):  # copy to every lamp
+                for p in range(1, len(self.lamps) + 1):
+                    self.looks["lamps"][self.lamp_key(p)] = dict(cfg)
+                cfg = self.looks["lamps"][name]
             if "color" in c:
                 cfg["color"] = c["color"] or None
+            if "color2" in c:
+                cfg["color2"] = c["color2"] or None
             if "level" in c:
                 cfg["level"] = max(0.0, min(1.0, float(c["level"])))
             if c.get("clear"):
@@ -456,9 +491,10 @@ class Engine:
 
     def light_info(self, pos):
         on, bri, color = self.rig.effective(pos)
-        lamp_color, level = self.lamp_look(pos)
+        _, level = self.lamp_look(pos)
+        cfg = self.looks["lamps"].get(self.lamp_key(pos), {})
         return dict(pos=pos, **self.lamps[pos - 1], on=on, bri=bri, color=color,
-                    lamp_color=lamp_color, level=level)
+                    lamp_color=cfg.get("color"), color2=cfg.get("color2"), level=level)
 
     def state(self):
         return {
@@ -469,6 +505,8 @@ class Engine:
             "label": self.label,
             "master": self.looks["master"],
             "smooth": self.looks["smooth"],
+            "color_period": self.looks["color_period"],
+            "color_spread": self.looks["color_spread"],
             "devices": self.devices,
             "zdevices": self.zdevices,
             "join_left": max(0, int(self.join_until - time.time())),
@@ -522,6 +560,7 @@ async def main():
     else:
         asyncio.create_task(engine.mqtt_loop())
     asyncio.create_task(engine.watchdog())
+    asyncio.create_task(engine.color_drift())
     engine.start_show()
 
     w = settings.get("web", {})

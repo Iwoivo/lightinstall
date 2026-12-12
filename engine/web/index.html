@@ -60,11 +60,16 @@
       <button onclick="cmd({cmd:'set', pos:lampSel, on:true})">On</button>
       <button onclick="cmd({cmd:'set', pos:lampSel, on:false})">Off</button>
     </div>
-    <h3>Colour (remembered)</h3>
+    <h3>Colour 1</h3>
     <div class="swatches" id="swatches"></div>
+    <h3>Colour 2 (fades 1 ↔ 2)</h3>
+    <div class="swatches" id="swatches2"></div>
     <h3>Brightness (remembered)</h3>
     <div class="row"><span>🌑</span><input id="level" type="range" min="0.05" max="1" step="0.01"><span id="levelV" class="val"></span></div>
-    <button style="width:100%;margin-top:12px" onclick="cmd({cmd:'lamp', pos:lampSel, clear:true})">Reset this lamp</button>
+    <div class="grid">
+      <button onclick="if (confirm('Copy these colours and brightness to all lamps?')) cmd({cmd:'lamp', pos:lampSel, all:true})">Apply to all lamps</button>
+      <button onclick="cmd({cmd:'lamp', pos:lampSel, clear:true})">Reset this lamp</button>
+    </div>
   </div>
   <section id="control">
     <div class="status">Top view · tap a lamp to set its colour</div>
@@ -76,6 +81,9 @@
     <div class="row"><span>🌑</span><input id="master" type="range" min="0" max="1" step="0.01"><span id="masterV" class="val"></span></div>
     <h3>Smoothness (fade)</h3>
     <div class="row"><span>sharp</span><input id="smooth" type="range" min="0" max="2" step="0.05"><span id="smoothV" class="val"></span></div>
+    <h3>Colour fade 1 ↔ 2</h3>
+    <div class="row"><span>slow</span><input id="cperiod" type="range" min="4" max="120" step="1" style="direction:rtl"><span id="cperiodV" class="val"></span></div>
+    <label class="row" style="margin-top:6px"><input type="checkbox" id="cspread" onchange="cmd({cmd:'color_spread', value:this.checked})"> colours travel around the tree</label>
     <h3>Speed</h3>
     <div class="row"><span>slow</span><input id="speed" type="range" min="0.06" max="0.8" step="0.02" value="0.3" style="direction:rtl"><span>fast</span></div>
     <h3>Presets</h3>
@@ -155,6 +163,7 @@ function slider(id, send) {
 }
 slider('master', v => cmd({cmd:'master', value:v}));
 slider('smooth', v => cmd({cmd:'smooth', value:v}));
+slider('cperiod', v => cmd({cmd:'color_period', value:v}));
 slider('level', v => cmd({cmd:'lamp', pos:lampSel, level:v}));
 const busy = id => document.activeElement === $(id);
 
@@ -171,6 +180,11 @@ function renderLamp() {
   const sw = COLOURS.map(k => `<button style="background:${k}" class="${k === c ? 'sel' : ''}" onclick="cmd({cmd:'lamp',pos:${l.pos},color:'${k}'})"></button>`).join('')
     + `<label class="${c && !COLOURS.includes(c) ? 'sel' : ''}"><input type="color" value="${c || '#ffc58f'}" onchange="cmd({cmd:'lamp',pos:${l.pos},color:this.value})"></label>`;
   if ($('swatches').dataset.k !== sw) { $('swatches').innerHTML = sw; $('swatches').dataset.k = sw; }
+  const c2 = (l.color2 || '').toLowerCase();
+  const sw2 = `<button style="background:#111;color:#888;font-size:11px" class="${c2 ? '' : 'sel'}" onclick="cmd({cmd:'lamp',pos:${l.pos},color2:null})">none</button>`
+    + COLOURS.map(k => `<button style="background:${k}" class="${k === c2 ? 'sel' : ''}" onclick="cmd({cmd:'lamp',pos:${l.pos},color2:'${k}'})"></button>`).join('')
+    + `<label class="${c2 && !COLOURS.includes(c2) ? 'sel' : ''}"><input type="color" value="${c2 || '#007aff'}" onchange="cmd({cmd:'lamp',pos:${l.pos},color2:this.value})"></label>`;
+  if ($('swatches2').dataset.k !== sw2) { $('swatches2').innerHTML = sw2; $('swatches2').dataset.k = sw2; }
   if (!busy('level')) $('level').value = l.level;
   $('levelV').textContent = Math.round(l.level * 100) + '%';
 }
@@ -266,6 +280,9 @@ function render() {
     if (!busy('smooth')) $('smooth').value = S.smooth;
     $('masterV').textContent = Math.round(S.master * 100) + '%';
     $('smoothV').textContent = S.smooth.toFixed(1) + 's';
+    if (!busy('cperiod')) $('cperiod').value = S.color_period;
+    $('cperiodV').textContent = Math.round(S.color_period) + 's';
+    $('cspread').checked = S.color_spread;
     if (lampSel) renderLamp();
   }
   $('status').innerHTML = `mode <b>${S.mode}</b>${S.current ? ' · <b>' + S.current + '</b>' : ''} · zigbee <b>${S.mqtt}</b>`;
