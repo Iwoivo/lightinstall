@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import inspect
 import json
+import os
 import logging
 import time
 from pathlib import Path
@@ -110,6 +111,8 @@ class Engine:
         self.label = "show"  # which preset button is active
         self.last_play = None  # last preset command (to come back after editing)
         self.identifying = None
+        self.before_scene = None
+        self.update_ready = False
         self.lamps = self.load_map()   # [{name, x, y}] in position order
         self.make_rig()
         self.devices = []  # bulb friendly names from Zigbee2MQTT
@@ -338,16 +341,40 @@ class Engine:
             log.error("pattern: %s", e)
         self.current = None
 
+    async def git(self, *args):
+        p = await asyncio.create_subprocess_exec("git", "-C", str(ROOT), *args,
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        out, _ = await p.communicate()
+        return p.returncode, out.decode().strip()
+
+    async def check_updates(self):
+        """The update timer only downloads; here we just notice that a new version is waiting."""
+        while True:
+            try:
+                _, here = await self.git("rev-parse", "HEAD")
+                ok, there = await self.git("rev-parse", "@{u}")
+                self.update_ready = ok == 0 and here != there
+            except Exception:
+                pass
+            await asyncio.sleep(60)
+
+    async def do_update(self):
+        code, out = await self.git("pull", "--ff-only")
+        if code != 0:
+            self.msg = "Update failed: " + out[-200:]
+            return
+        self.save_scene()
+        log.info("updated, restarting")
+        await asyncio.sleep(0.5)
+        os._exit(0)  # systemd starts the new version, which restores the scene
+
     async def watchdog(self):
         """Leave temporary modes when forgotten; optional auto return to the show."""
         minutes = self.s.get("auto_resume_minutes", 0)
         while True:
             await asyncio.sleep(10)
             idle = time.time() - self.last_cmd
-            if self.mode == "edit" and idle > 120:  # lamp panel left open: back to what was running
-                log.info("edit idle: back to previous")
-                self.command({"cmd": "edit", "active": False})
-            elif self.mode == "mapping" and idle > 600:  # map page left open
+            if self.mode == "mapping" and idle > 600:  # map page left open
                 self.restore_scene()
             elif self.mode != "show" and minutes and idle > minutes * 60:
                 log.info("auto resume show")
@@ -361,15 +388,21 @@ class Engine:
         return res
 
     # -- remember what is running, so a restart / power cut comes back to it
+    def scene_now(self, mode=None, last_play=None):
+        mode = mode or self.mode
+        if mode == "show":
+            return {"mode": "show"}
+        if mode == "manual" and (last_play or (self.current and self.last_play)):
+            return {"mode": "play", "play": last_play or self.last_play}
+        return {"mode": "static", "state": [dict(x) for x in self.rig.state], "label": self.label}
+
     def save_scene(self):
-        if self.mode == "show":
-            scene = {"mode": "show"}
-        elif self.mode == "manual" and self.current and self.last_play:
-            scene = {"mode": "play", "play": self.last_play}
-        elif self.mode in ("mapping", "edit"):
+        if self.mode == "mapping":
             return  # temporary: keep the scene from before
-        else:  # static lights (lamps switched by hand, all off, editing)
-            scene = {"mode": "static", "state": self.rig.state, "label": self.label}
+        if self.mode == "edit":
+            scene = {"mode": "edit", "before": self.before_scene}
+        else:
+            scene = self.scene_now()
         f = ROOT / "data" / "scene.json"
         f.parent.mkdir(exist_ok=True)
         f.write_text(json.dumps(scene))
@@ -379,11 +412,20 @@ class Engine:
             scene = json.loads((ROOT / "data" / "scene.json").read_text())
         except Exception:
             scene = {"mode": "show"}
+        self.apply_scene(scene)
+
+    def apply_scene(self, scene):
+        if scene.get("mode") == "edit":  # restart while editing: stay calm, keep what to go back to
+            self.before_scene = scene.get("before") or {"mode": "show"}
+            self.mode, self.current, self.label = "edit", None, None
+            self.rig.all(True, bri=254, transition=1.0)
+            return
         if scene.get("mode") == "play":
             self._command(scene["play"])
         elif scene.get("mode") == "static" and len(scene.get("state", [])) == self.rig.n:
             self.mode, self.label, self.current = "manual", scene.get("label"), None
-            self.rig.state = scene["state"]
+            self.stop_task()
+            self.rig.state = [dict(x) for x in scene["state"]]
             self.rig.resync()
         else:
             self.start_show()
@@ -439,17 +481,13 @@ class Engine:
             # editing a lamp: pause effects, all lamps steady on in their colours
             if c.get("active"):
                 if self.mode != "edit":
-                    self.before_edit = (self.mode, self.last_play)
+                    self.before_scene = self.scene_now()
                 self.stop_task()
                 self.mode = "edit"
                 self.current = None
                 self.rig.all(True, bri=254, transition=1.0)
             elif self.mode == "edit":
-                mode, last = getattr(self, "before_edit", ("show", None))
-                if mode == "manual" and last:
-                    self.rig.all(True, bri=254, transition=1.0)
-                    return self._command(last)
-                self.start_show()
+                self.apply_scene(getattr(self, "before_scene", None) or {"mode": "show"})
         elif cmd == "mapping":
             if c.get("active"):
                 self.stop_task()
@@ -461,6 +499,8 @@ class Engine:
                     self.send(name, {"state": "ON", "brightness": 50, "transition": 1.5})
             else:
                 self.start_show()
+        elif cmd == "update":
+            asyncio.create_task(self.do_update())
         elif cmd == "master":
             self.looks["master"] = self.rig.master = max(0.0, min(1.0, float(c.get("value", 1))))
             self.save_looks()
@@ -574,6 +614,7 @@ class Engine:
             "mqtt": "dry-run" if self.dry else ("connected" if self.connected else "disconnected"),
             "lights": [self.light_info(i + 1) for i in range(min(self.rig.n, len(self.lamps)))],
             "label": self.label,
+            "update_ready": self.update_ready,
             "master": self.looks["master"],
             "smooth": self.looks["smooth"],
             "color_period": self.looks["color_period"],
@@ -630,6 +671,7 @@ async def main():
         asyncio.create_task(engine.mqtt_loop())
     asyncio.create_task(engine.watchdog())
     asyncio.create_task(engine.color_drift())
+    asyncio.create_task(engine.check_updates())
     engine.restore_scene()
 
     w = settings.get("web", {})
