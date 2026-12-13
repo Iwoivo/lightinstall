@@ -288,3 +288,28 @@ async def strobe(rig, flashes=30, on_time=0.1, off_time=0.15, bri=254, color=Non
             await rig.sleep(max(0.4, off_time))
     finally:
         rig.smooth = smooth
+
+
+@pattern
+async def whirl_fill(rig, start=0.4, end=0.06, rounds=1, fade=0.8, hold=0.3, direction=1, bri=254, color=None):
+    """Whirlwind: all off, then lamps switch on one by one around the trunk, speeding up
+    (start -> end seconds between lamps); when all are on they fade out together."""
+    n = rig.n
+    order = list(range(1, n + 1)) if direction >= 0 else list(range(n, 0, -1))
+    smooth = rig.smooth
+    try:
+        for _ in range(int(rounds)):
+            rig.smooth = 0.0
+            rig.all(False)
+            await rig.sleep(0.2)
+            rig.smooth = min(smooth, 0.15)  # crisp switch-on
+            for i, p in enumerate(order):
+                t = i / max(1, n - 1)
+                rig.set(p, True, bri=bri, color=color, transition=0.1)
+                await rig.sleep(max(0.05, start + (end - start) * t * t))  # accelerating
+            await rig.sleep(hold)
+            rig.smooth = smooth
+            rig.all(False, transition=fade)
+            await rig.sleep(fade)
+    finally:
+        rig.smooth = smooth

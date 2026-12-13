@@ -144,7 +144,8 @@ async function cmd(c) {
   if (j.error) alert(j.error); else { S = j; render(); }
 }
 const PRESETS = [   // sp() = seconds from the speed slider
-  ['Whirlwind', 'whirl', () => ({seconds_per_turn: sp() * 4})],
+  ['🌀 Whirlwind', 'whirl_fill', () => ({start: sp() * 0.4, end: Math.max(0.06, sp() * 0.05), fade: Math.max(0.3, sp() * 0.8)})],
+  ['Beam ↻', 'whirl', () => ({seconds_per_turn: sp() * 4})],
   ['Whirlwind ↑ faster', 'whirl', () => ({seconds_per_turn: 5, end_seconds_per_turn: 0.8, turns: 8})],
   ['Smooth 1 by 1 ↻', 'comet', () => ({step: sp()})],
   ['Smooth 1 by 1 ↺', 'comet', () => ({step: sp(), direction: -1})],
