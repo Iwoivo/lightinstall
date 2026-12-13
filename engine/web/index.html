@@ -98,7 +98,8 @@
     <div class="row"><span>slow</span><input id="cperiod" type="range" min="4" max="120" step="1" style="direction:rtl"><span id="cperiodV" class="val"></span></div>
     <label class="row" style="margin-top:6px"><input type="checkbox" id="cspread" onchange="cmd({cmd:'color_spread', value:this.checked})"> colours travel around the tree</label>
     <h3>Speed</h3>
-    <div class="row"><span>slow</span><input id="speed" type="range" min="0.06" max="0.8" step="0.02" value="0.3" style="direction:rtl"><span>fast</span></div>
+    <div class="row"><span>fast</span><input id="speed" type="range" min="0" max="100" step="1" value="51"><span id="speedV" class="val"></span></div>
+    <div class="status" style="margin-top:0">time per step / fade</div>
     <h3>Presets</h3>
     <div class="grid" id="presets"></div>
     <label class="row" style="justify-content:center"><input type="checkbox" id="loop" checked> repeat preset</label>
@@ -130,7 +131,10 @@
 <script>
 let S = null, view = 'control', draft = [], selected = null;
 const $ = id => document.getElementById(id);
-const sp = () => +$('speed').value;
+// speed slider: 0.1 s (left) … 9 s (right), spread evenly (log scale)
+const sp = () => +(0.1 * 90 ** ($('speed').value / 100)).toFixed(2);
+const showSpeed = () => { const t = sp(); $('speedV').textContent = (t < 1 ? t.toFixed(2) : t.toFixed(1)) + 's'; };
+$('speed').addEventListener('input', showSpeed); showSpeed();
 const R = 100;  // svg units for map radius 1
 
 async function cmd(c) {
@@ -139,8 +143,8 @@ async function cmd(c) {
   catch (e) { $('status').textContent = 'not sent – connection problem'; return; }
   if (j.error) alert(j.error); else { S = j; render(); }
 }
-const PRESETS = [
-  ['Whirlwind', 'whirl', () => ({seconds_per_turn: sp() * 12})],
+const PRESETS = [   // sp() = seconds from the speed slider
+  ['Whirlwind', 'whirl', () => ({seconds_per_turn: sp() * 4})],
   ['Whirlwind ↑ faster', 'whirl', () => ({seconds_per_turn: 5, end_seconds_per_turn: 0.8, turns: 8})],
   ['Smooth 1 by 1 ↻', 'comet', () => ({step: sp()})],
   ['Smooth 1 by 1 ↺', 'comet', () => ({step: sp(), direction: -1})],
@@ -150,15 +154,15 @@ const PRESETS = [
   ['Decelerate', 'circle_ramp', () => ({start: 0.08, end: 0.6})],
   ['All on → off 1 by 1', 'all_then_off', () => ({step: sp()})],
   ['Fill / empty', 'fill', () => ({step: sp()})],
-  ['Pulse', 'pulse', () => ({period: sp() * 12})],
-  ['🔥 Fireplace', 'fire', () => ({step: sp() / 2})],
-  ['⚡ Strobe', 'strobe', () => ({off_time: Math.max(0.08, sp() / 2)})],
-  ['🎄 Christmas', 'christmas', () => ({step: sp() * 4, fade: sp() * 5})],
-  ['Drift · one fades', 'drift', () => ({fade: sp() * 10, hold: sp() * 7})],
+  ['Pulse', 'pulse', () => ({period: sp() * 2})],
+  ['🔥 Fireplace', 'fire', () => ({step: sp() / 4})],
+  ['⚡ Strobe', 'strobe', () => ({off_time: Math.max(0.15, sp() / 4)})],
+  ['🎄 Christmas', 'christmas', () => ({step: sp(), fade: sp() * 1.2})],
+  ['Drift · one fades', 'drift', () => ({fade: sp(), hold: sp() * 0.6})],
   ['Wave', 'wave', () => ({step: Math.max(0.3, sp())})],
   ['Wave deep', 'wave', () => ({step: Math.max(0.3, sp()), low: 5})],
   ['Sparkle', 'sparkle', () => ({step: sp()})],
-  ['Blink', 'blink', () => ({})],
+  ['Blink', 'blink', () => ({on_time: sp() / 2, off_time: sp() / 2})],
   ['All on', 'all_on', () => ({})],
   ['Fade out', 'fade', () => ({bri: 0, seconds: 3})],
 ];
