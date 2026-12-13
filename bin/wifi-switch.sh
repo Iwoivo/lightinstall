@@ -24,7 +24,7 @@ while true; do
   else
     # own Wi-Fi with nobody on it, or stuck half-connected: try the hotspot, else own Wi-Fi
     [ -n "$cur" ] && nmcli dev disconnect $IF >/dev/null 2>&1 && sleep 2
-    if nmcli --wait 15 con up "$HOTSPOT_CON" >/dev/null 2>&1; then
+    if nmcli --wait 8 con up "$HOTSPOT_CON" >/dev/null 2>&1; then
       echo "$(date +%T) joined hotspot $HOTSPOT_SSID"
     else
       nmcli con up $AP >/dev/null 2>&1 && echo "$(date +%T) hotspot not found, own Wi-Fi $AP_SSID up"
