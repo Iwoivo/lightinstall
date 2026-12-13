@@ -117,21 +117,32 @@ async def fade(rig, bri=254, seconds=3.0, color=None):
     await rig.sleep(seconds)
 
 
+def scattered(n):
+    """Order 1..n so lamps that follow each other are far apart around the tree."""
+    import math
+    k = max(1, round(n * 0.382))
+    while math.gcd(k, n) != 1:
+        k += 1
+    return [(i * k) % n + 1 for i in range(n)]
+
+
 @pattern
-async def wave(rig, step=0.5, laps=2, direction=1, low=110, high=254, color=None):
-    """A soft brightness wave rotates around the tree. low = dimmest lamp (1..254), lamps never go off."""
+async def wave(rig, step=0.5, laps=2, direction=1, low=40, high=254, color=None, scatter=True):
+    """A soft brightness wave. scatter=True: it jumps around the tree, so neighbouring lamps
+    never fade together. low = dimmest level (1..254), lamps never switch off."""
     n = rig.n
+    order = scattered(n) if scatter else list(range(1, n + 1))
     step = max(step, 0.4)  # Zigbee needs time to deliver every lamp's change each step
     smooth, rig.smooth = rig.smooth, min(rig.smooth, step)  # fades must finish within a step
     try:
         for i in range(int(laps * n)):
             head = (i * direction) % n
-            frame = []
-            for p in range(n):
-                d = min((p - head) % n, (head - p) % n)
+            frame = [None] * n
+            for k, p in enumerate(order):
+                d = min((k - head) % n, (head - k) % n)
                 level = min(1.0, 1.35 * max(0.0, math.cos(math.pi * d / max(2, n / 2))))  # wider bright top
                 level = round(level * 4) / 4  # 5 levels: fewer messages, peaks always reach full
-                frame.append((True, int(low + (high - low) * level)))
+                frame[p - 1] = (True, int(low + (high - low) * level))
             rig.frame(frame, color=color, transition=step)
             await rig.sleep(step)
     finally:

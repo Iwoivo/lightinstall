@@ -160,7 +160,7 @@ const PRESETS = [   // sp() = seconds from the speed slider
   ['🎄 Christmas', 'christmas', () => ({step: sp(), fade: sp() * 1.2})],
   ['Drift · one fades', 'drift', () => ({fade: sp(), hold: sp() * 0.6})],
   ['Wave', 'wave', () => ({step: Math.max(0.3, sp())})],
-  ['Wave deep', 'wave', () => ({step: Math.max(0.3, sp()), low: 5})],
+  ['Wave deep', 'wave', () => ({step: Math.max(0.3, sp()), low: 1})],
   ['Sparkle', 'sparkle', () => ({step: sp()})],
   ['Blink', 'blink', () => ({on_time: sp() / 2, off_time: sp() / 2})],
   ['All on', 'all_on', () => ({})],
